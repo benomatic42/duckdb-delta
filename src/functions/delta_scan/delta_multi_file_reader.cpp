@@ -1,3 +1,4 @@
+#include "duckdb/function/cast/cast_function_set.hpp"
 #include "functions/delta_scan/delta_multi_file_list.hpp"
 #include "functions/delta_scan/delta_multi_file_reader.hpp"
 #include "functions/delta_scan/delta_scan.hpp"
@@ -239,8 +240,12 @@ static void CastNaiveTimestampsAsUtc(ClientContext &context, unique_ptr<Expressi
 			// holds an interval kind goes through the kind's storage type first, then the registered casts
 			auto storage = DeltaInterval::ToStorageType(target);
 			auto try_cast = BoundCastExpression::IsTryCast(cast);
-			expr = BoundCastExpression::AddDefaultCastToType(std::move(BoundCastExpression::ChildMutable(cast)),
-			                                                 storage, try_cast);
+			auto &child = BoundCastExpression::ChildMutable(cast);
+			CastFunctionSet default_casts;
+			auto get_input = GetCastFunctionInput::Default();
+			get_input.query_location = child->GetQueryLocation();
+			auto bound_cast = default_casts.GetCastFunction(child->GetReturnType(), storage, get_input);
+			expr = BoundCastExpression::Create(std::move(child), storage, std::move(bound_cast), try_cast);
 			if (storage != target) {
 				expr = BoundCastExpression::AddCastToType(context, std::move(expr), target, try_cast);
 			}
