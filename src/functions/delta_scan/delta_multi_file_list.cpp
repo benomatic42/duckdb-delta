@@ -1325,7 +1325,7 @@ static bool IsSamePushedDownFilter(const ExpressionFilter &filter, const Express
 	if (filter.Equals(pushed_down)) {
 		return true;
 	}
-	return filter.column_indexes == pushed_down.column_indexes &&
+	return filter.GetColumnIndexes() == pushed_down.GetColumnIndexes() &&
 	       filter.expr->GetReturnType() == pushed_down.expr->GetReturnType() &&
 	       filter.DebugToString() == pushed_down.DebugToString();
 }
