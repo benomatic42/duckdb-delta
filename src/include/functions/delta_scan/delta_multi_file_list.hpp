@@ -151,6 +151,8 @@ public:
 	bool VariantShreddingEnabled() const;
 	//! The protocol lists the `allowColumnDefaults` writer feature: columns may carry a DEFAULT expression.
 	bool AllowsColumnDefaults() const;
+	//! The table has generated columns: the `generatedColumns` writer feature and a generation expression.
+	bool HasGeneratedColumns() const;
 
 	//! True for `id` mode tables. Initializes the scan.
 	bool ResolvesByFieldId() const;
@@ -204,6 +206,9 @@ public: // TODO: clean up
 
 	mutable unique_ptr<DeltaLogPathArray> delta_log_path;
 	mutable int64_t max_catalog_version = -1;
+	//! A parent catalog (Unity Catalog) attached the table, so its max_catalog_version holds also for a table the
+	//! catalog downgraded from catalog-managed
+	mutable bool has_parent_catalog = false;
 
 protected:
 	// Note: Nearly this entire class is mutable because it represents a lazily expanded list of files that is logically

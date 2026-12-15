@@ -48,6 +48,10 @@ void KernelExpressionVisitor::VisitComparisonExpression(void *state, uintptr_t s
 	state_cast->AppendToList(sibling_list_id, std::move(expression));
 }
 
+// Kernel calls every slot without a null check: a kernel bump that adds one must give it a function below
+static_assert(sizeof(ffi::EngineExpressionVisitor) == 51 * sizeof(void *),
+              "ffi::EngineExpressionVisitor changed: set every slot in KernelExpressionVisitor::CreateVisitor");
+
 ffi::EngineExpressionVisitor KernelExpressionVisitor::CreateVisitor(KernelExpressionVisitor &state) {
 	ffi::EngineExpressionVisitor visitor = {}; // nullptr init for unspecified fns
 
@@ -117,6 +121,14 @@ ffi::EngineExpressionVisitor KernelExpressionVisitor::CreateVisitor(KernelExpres
 	visitor.visit_unknown = VisitUnknown;
 
 	visitor.visit_parse_json = VisitParseJsonExpression;
+
+	visitor.visit_to_json = VisitToJsonExpression;
+	visitor.visit_map_to_struct = VisitMapToStructExpression;
+	visitor.visit_has_uri_scheme = VisitHasUriSchemeExpression;
+	visitor.visit_uri_encode_file_location = VisitUriEncodeFileLocationExpression;
+	visitor.visit_map_len = VisitMapLenExpression;
+	visitor.visit_map_has_key = VisitMapHasKeyExpression;
+	visitor.visit_case_when = VisitCaseWhenExpression;
 
 	return visitor;
 }
@@ -200,6 +212,43 @@ void KernelExpressionVisitor::VisitDivideExpression(void *state, uintptr_t sibli
 void KernelExpressionVisitor::VisitCoalesceExpression(void *state, uintptr_t sibling_list_id, uintptr_t child_list_id) {
 	auto state_cast = static_cast<KernelExpressionVisitor *>(state);
 	state_cast->error = ErrorData(ExceptionType::NOT_IMPLEMENTED, "Coalesce expression is not supported yet");
+}
+
+void KernelExpressionVisitor::SetUnsupported(void *state, const char *expression_kind) {
+	auto state_cast = static_cast<KernelExpressionVisitor *>(state);
+	if (!state_cast->error.HasError()) {
+		state_cast->error = ErrorData(ExceptionType::NOT_IMPLEMENTED,
+		                              StringUtil::Format("Kernel expression %s is not supported yet", expression_kind));
+	}
+}
+
+void KernelExpressionVisitor::VisitToJsonExpression(void *state, uintptr_t, uintptr_t, bool) {
+	SetUnsupported(state, "TO_JSON");
+}
+
+void KernelExpressionVisitor::VisitMapToStructExpression(void *state, uintptr_t, uintptr_t,
+                                                         const ffi::FfiMapToStructOptions *) {
+	SetUnsupported(state, "MAP_TO_STRUCT");
+}
+
+void KernelExpressionVisitor::VisitHasUriSchemeExpression(void *state, uintptr_t, uintptr_t) {
+	SetUnsupported(state, "HAS_URI_SCHEME");
+}
+
+void KernelExpressionVisitor::VisitUriEncodeFileLocationExpression(void *state, uintptr_t, uintptr_t) {
+	SetUnsupported(state, "URI_ENCODE_FILE_LOCATION");
+}
+
+void KernelExpressionVisitor::VisitMapLenExpression(void *state, uintptr_t, uintptr_t) {
+	SetUnsupported(state, "MAP_LEN");
+}
+
+void KernelExpressionVisitor::VisitMapHasKeyExpression(void *state, uintptr_t, uintptr_t) {
+	SetUnsupported(state, "MAP_HAS_KEY");
+}
+
+void KernelExpressionVisitor::VisitCaseWhenExpression(void *state, uintptr_t, uintptr_t, uintptr_t, uintptr_t) {
+	SetUnsupported(state, "CASE WHEN");
 }
 
 void KernelExpressionVisitor::VisitMultiplyExpression(void *state, uintptr_t sibling_list_id, uintptr_t child_list_id) {
@@ -981,60 +1030,205 @@ vector<DeltaMultiFileColumnDefinition> KernelSchemaVisitor::TakeFieldList(uintpt
 	return rval;
 }
 
-ffi::Handle<ffi::EngineError> DuckDBEngineError::AllocateError(ffi::FFIKernelError etype, ffi::KernelStringSlice msg) {
-	auto error = new DuckDBEngineError;
-	error->etype = etype;
-	error->error_message = string(msg.ptr, msg.len);
-	return error;
-}
-
-ffi::Handle<ffi::EngineError> DuckDBEngineError::AllocateError(ffi::FFIKernelError etype, const string &msg) {
-	auto error = new DuckDBEngineError;
-	error->etype = etype;
-	error->error_message = string(msg.data(), msg.length());
-	return error;
-}
-
-string DuckDBEngineError::KernelErrorEnumToString(ffi::FFIKernelError err) {
-	const char *KERNEL_ERROR_ENUM_STRINGS[] = {
-	    "UnknownError", "FFIError", "ArrowError", "EngineDataTypeError", "ExtractError", "GenericError", "IOErrorError",
-	    "ParquetError", "ObjectStoreError", "ObjectStorePathError", "ReqwestError", "FileNotFoundError",
-	    "MissingColumnError", "UnexpectedColumnTypeError", "MissingDataError", "MissingVersionError",
-	    "DeletionVectorError", "InvalidUrlError", "MalformedJsonError", "MissingMetadataError", "MissingProtocolError",
-	    "InvalidProtocolError", "MissingMetadataAndProtocolError", "ParseError", "JoinFailureError", "Utf8Error",
-	    "ParseIntError", "InvalidColumnMappingModeError", "InvalidTableLocationError", "InvalidDecimalError",
-	    "InvalidStructDataError", "InternalError", "InvalidExpression", "InvalidLogPath", "FileAlreadyExists",
-	    "UnsupportedError", "ParseIntervalError", "ChangeDataFeedUnsupported", "ChangeDataFeedIncompatibleSchema",
-	    "InvalidCheckpoint",
-	    // 40: kernel removed LiteralExpressionTransformError and left the
-	    // discriminant unused, so this slot keeps the ones after it aligned
-	    "UnusedError", "CheckpointWriteError", "SchemaError", "LogHistoryError", "RowTrackingChangeFeedUnsupported",
-	    "CancelledError", "InvalidTransactionStateError", "InvalidLogSegment", "UnpublishedVersionError",
-	    "EmptyLogError", "InvalidSnapshotHint", "StartVersionNotFound", "InvalidGeoParamsError",
-	    "MaxCatalogVersionError", "TableAlreadyExistsAtPath"};
-
-	static constexpr int KERNEL_ERROR_ENUM_COUNT = (int)(sizeof(KERNEL_ERROR_ENUM_STRINGS) / sizeof(char *));
-
-	// Anchored on the last variant: a bump that appends variants fails here instead of printing EnumOutOfRange
-	static_assert(KERNEL_ERROR_ENUM_COUNT - 1 == (int)ffi::FFIKernelError::TableAlreadyExistsAtPath,
-	              "KernelErrorEnumStrings mismatched with kernel");
-
-	if ((int)err < KERNEL_ERROR_ENUM_COUNT) {
-		return KERNEL_ERROR_ENUM_STRINGS[(int)err];
+static vector<string> CopyErrorSources(const ffi::FfiSlice<ffi::KernelStringSlice> &sources) {
+	vector<string> result;
+	for (uintptr_t i = 0; i < sources.len; i++) {
+		result.emplace_back(sources.ptr[i].ptr, sources.ptr[i].len);
 	}
+	return result;
+}
 
+void *DuckDBEngineError::AllocateKernelError(void *, const ffi::KernelErrorInfo *info) {
+	// Kernel requires the callback not to unwind: an allocation failure returns NULL, which TryUnpackResult reports
+	try {
+		auto error = make_uniq<DuckDBEngineError>();
+		error->etype = info->code;
+		error->error_message = string(info->message.ptr, info->message.len);
+		error->sources = CopyErrorSources(info->sources);
+		return error.release();
+	} catch (...) {
+		return nullptr;
+	}
+}
+
+void *DuckDBEngineError::AllocateDeltaError(void *, const ffi::DeltaErrorInfo *info) {
+	try {
+		auto error = make_uniq<DuckDBEngineError>();
+		error->delta_condition = string(info->condition.ptr, info->condition.len);
+		if (info->sql_state.tag == ffi::OptionalValue<ffi::KernelStringSlice>::Tag::Some) {
+			error->sql_state = string(info->sql_state.some._0.ptr, info->sql_state.some._0.len);
+		}
+		error->error_message = string(info->message.ptr, info->message.len);
+		error->sources = CopyErrorSources(info->sources);
+		return error.release();
+	} catch (...) {
+		return nullptr;
+	}
+}
+
+const ffi::ErrorAllocators *DuckDBEngineError::Allocators() {
+	static const ffi::ErrorAllocators ALLOCATORS {nullptr, AllocateKernelError, AllocateDeltaError};
+	return &ALLOCATORS;
+}
+
+// A switch without a default: a code that a kernel bump adds and this list lacks fails the build (-Wswitch, made an
+// error here; MSVC's equivalent is C4062) instead of printing as EnumOutOfRange
+#if defined(__clang__) || defined(__GNUC__)
+#pragma GCC diagnostic push
+#pragma GCC diagnostic error "-Wswitch"
+#elif defined(_MSC_VER)
+#pragma warning(push)
+#pragma warning(1 : 4062)
+#pragma warning(error : 4062)
+#endif
+string DuckDBEngineError::KernelErrorEnumToString(ffi::FFIKernelError err) {
+	switch (err) {
+	case ffi::FFIKernelError::UnknownError:
+		return "UnknownError";
+	case ffi::FFIKernelError::FFIError:
+		return "FFIError";
+	case ffi::FFIKernelError::ArrowError:
+		return "ArrowError";
+	case ffi::FFIKernelError::EngineDataTypeError:
+		return "EngineDataTypeError";
+	case ffi::FFIKernelError::ExtractError:
+		return "ExtractError";
+	case ffi::FFIKernelError::GenericError:
+		return "GenericError";
+	case ffi::FFIKernelError::IOErrorError:
+		return "IOErrorError";
+	case ffi::FFIKernelError::ParquetError:
+		return "ParquetError";
+	case ffi::FFIKernelError::ObjectStoreError:
+		return "ObjectStoreError";
+	case ffi::FFIKernelError::ObjectStorePathError:
+		return "ObjectStorePathError";
+	case ffi::FFIKernelError::ReqwestError:
+		return "ReqwestError";
+	case ffi::FFIKernelError::FileNotFoundError:
+		return "FileNotFoundError";
+	case ffi::FFIKernelError::MissingColumnError:
+		return "MissingColumnError";
+	case ffi::FFIKernelError::UnexpectedColumnTypeError:
+		return "UnexpectedColumnTypeError";
+	case ffi::FFIKernelError::MissingDataError:
+		return "MissingDataError";
+	case ffi::FFIKernelError::MissingVersionError:
+		return "MissingVersionError";
+	case ffi::FFIKernelError::DeletionVectorError:
+		return "DeletionVectorError";
+	case ffi::FFIKernelError::InvalidUrlError:
+		return "InvalidUrlError";
+	case ffi::FFIKernelError::MalformedJsonError:
+		return "MalformedJsonError";
+	case ffi::FFIKernelError::MissingMetadataError:
+		return "MissingMetadataError";
+	case ffi::FFIKernelError::MissingProtocolError:
+		return "MissingProtocolError";
+	case ffi::FFIKernelError::InvalidProtocolError:
+		return "InvalidProtocolError";
+	case ffi::FFIKernelError::MissingMetadataAndProtocolError:
+		return "MissingMetadataAndProtocolError";
+	case ffi::FFIKernelError::ParseError:
+		return "ParseError";
+	case ffi::FFIKernelError::JoinFailureError:
+		return "JoinFailureError";
+	case ffi::FFIKernelError::Utf8Error:
+		return "Utf8Error";
+	case ffi::FFIKernelError::ParseIntError:
+		return "ParseIntError";
+	case ffi::FFIKernelError::InvalidColumnMappingModeError:
+		return "InvalidColumnMappingModeError";
+	case ffi::FFIKernelError::InvalidTableLocationError:
+		return "InvalidTableLocationError";
+	case ffi::FFIKernelError::InvalidDecimalError:
+		return "InvalidDecimalError";
+	case ffi::FFIKernelError::InvalidStructDataError:
+		return "InvalidStructDataError";
+	case ffi::FFIKernelError::InternalError:
+		return "InternalError";
+	case ffi::FFIKernelError::InvalidExpression:
+		return "InvalidExpression";
+	case ffi::FFIKernelError::InvalidLogPath:
+		return "InvalidLogPath";
+	case ffi::FFIKernelError::FileAlreadyExists:
+		return "FileAlreadyExists";
+	case ffi::FFIKernelError::UnsupportedError:
+		return "UnsupportedError";
+	case ffi::FFIKernelError::ParseIntervalError:
+		return "ParseIntervalError";
+	case ffi::FFIKernelError::ChangeDataFeedUnsupported:
+		return "ChangeDataFeedUnsupported";
+	case ffi::FFIKernelError::ChangeDataFeedIncompatibleSchema:
+		return "ChangeDataFeedIncompatibleSchema";
+	case ffi::FFIKernelError::InvalidCheckpoint:
+		return "InvalidCheckpoint";
+	case ffi::FFIKernelError::CheckpointWriteError:
+		return "CheckpointWriteError";
+	case ffi::FFIKernelError::SchemaError:
+		return "SchemaError";
+	case ffi::FFIKernelError::LogHistoryError:
+		return "LogHistoryError";
+	case ffi::FFIKernelError::RowTrackingChangeFeedUnsupported:
+		return "RowTrackingChangeFeedUnsupported";
+	case ffi::FFIKernelError::CancelledError:
+		return "CancelledError";
+	case ffi::FFIKernelError::InvalidTransactionStateError:
+		return "InvalidTransactionStateError";
+	case ffi::FFIKernelError::InvalidLogSegment:
+		return "InvalidLogSegment";
+	case ffi::FFIKernelError::UnpublishedVersionError:
+		return "UnpublishedVersionError";
+	case ffi::FFIKernelError::EmptyLogError:
+		return "EmptyLogError";
+	case ffi::FFIKernelError::InvalidSnapshotHint:
+		return "InvalidSnapshotHint";
+	case ffi::FFIKernelError::StartVersionNotFound:
+		return "StartVersionNotFound";
+	case ffi::FFIKernelError::InvalidGeoParamsError:
+		return "InvalidGeoParamsError";
+	case ffi::FFIKernelError::MaxCatalogVersionError:
+		return "MaxCatalogVersionError";
+	case ffi::FFIKernelError::TableAlreadyExistsAtPath:
+		return "TableAlreadyExistsAtPath";
+	case ffi::FFIKernelError::CommitRangeError:
+		return "CommitRangeError";
+	case ffi::FFIKernelError::InvalidIntervalError:
+		return "InvalidIntervalError";
+	case ffi::FFIKernelError::UnsupportedFileUriError:
+		return "UnsupportedFileUriError";
+	case ffi::FFIKernelError::UnsupportedReferencedFilePathError:
+		return "UnsupportedReferencedFilePathError";
+	case ffi::FFIKernelError::OriginalCommitsUnavailable:
+		return "OriginalCommitsUnavailable";
+	}
 	return StringUtil::Format("EnumOutOfRange (enum val out of range: %d)", (int)err);
 }
+#if defined(__clang__) || defined(__GNUC__)
+#pragma GCC diagnostic pop
+#elif defined(_MSC_VER)
+#pragma warning(pop)
+#endif
 
 string DuckDBEngineError::IntoString() {
-	// Make copies before calling delete this
-	auto etype_copy = etype;
-	auto message_copy = error_message;
-
-	// Consume error by calling delete this (remember this error is created by
-	// kernel using AllocateError)
-	delete this;
-	return StringUtil::Format("DeltaKernel %s (%u): %s", KernelErrorEnumToString(etype_copy), etype_copy, message_copy);
+	// Take ownership: kernel created this error through one of the Allocators() callbacks
+	unique_ptr<DuckDBEngineError> owned(this);
+	if (owned->delta_condition.empty()) {
+		// Kernel errors carry their cause in their message (thiserror's `{0}`), so the sources would repeat it
+		return StringUtil::Format("DeltaKernel %s (%u): %s", KernelErrorEnumToString(owned->etype), owned->etype,
+		                          owned->error_message);
+	}
+	// A Delta error's message is its condition's message alone; the causes (e.g. the storage error under
+	// DELTA_LOG_FILE_NOT_FOUND) are only in its sources
+	auto result = StringUtil::Format("DeltaKernel %s", owned->delta_condition);
+	if (!owned->sql_state.empty()) {
+		result += StringUtil::Format(" (SQLSTATE %s)", owned->sql_state);
+	}
+	result += ": " + owned->error_message;
+	for (auto &source : owned->sources) {
+		result += "\nCaused by: " + source;
+	}
+	return result;
 }
 
 DeltaLogPathArray::DeltaLogPathArray(Value log_path) {
@@ -1166,8 +1360,10 @@ vector<bool> KernelUtils::FromDeltaBoolSlice(const struct ffi::KernelBoolSlice s
 }
 
 bool KernelUtils::IsMissingMaxCatalogVersion(const ErrorData &error) {
-	return StringUtil::Contains(error.RawMessage(),
-	                            "Max catalog version is required when loading a catalog-managed table");
+	// Matched on kernel's wording ("... is required when loading the latest catalog-managed snapshot"): the
+	// MaxCatalogVersionError code alone also covers staged commits and out-of-range versions, a different refusal
+	return StringUtil::Contains(error.RawMessage(), "MaxCatalogVersionError") &&
+	       StringUtil::Contains(error.RawMessage(), "Max catalog version is required when loading");
 }
 
 bool KernelUtils::IsCatalogManaged(ffi::SharedSnapshot *snapshot) {
@@ -1202,25 +1398,40 @@ optional<Value> KernelUtils::FetchFromMetadataMap(ffi::Handle<ffi::SharedExternE
 	return text.WithType(LogicalType::JSON());
 }
 
+string KernelUtils::ReadSchemaString(ffi::SharedSnapshot *snapshot) {
+	string result;
+	// noexcept: the visitor must not unwind into kernel, so an allocation failure terminates instead
+	auto visitor = [](ffi::NullableCvoid engine_context, const ffi::FfiMetadata *metadata) noexcept {
+		*static_cast<string *>(engine_context) = FromDeltaString(metadata->schema_string);
+	};
+	ffi::snapshot_visit_metadata(snapshot, &result, visitor);
+	return result;
+}
+
 string KernelUtils::ReadTableProperty(ffi::SharedSnapshot *snapshot, const string &key) {
 	struct VisitorContext {
 		const string &key;
 		string value;
 	};
 	VisitorContext ctx {key, string()};
-	auto visitor = [](ffi::NullableCvoid engine_context, ffi::KernelStringSlice key, ffi::KernelStringSlice value) {
+	auto visitor = [](ffi::NullableCvoid engine_context, const ffi::FfiMetadata *metadata) noexcept {
 		auto &c = *static_cast<VisitorContext *>(engine_context);
-		if (FromDeltaString(key) == c.key) {
-			c.value = FromDeltaString(value);
+		auto &configuration = metadata->configuration;
+		for (uintptr_t i = 0; i < configuration.len; i++) {
+			if (FromDeltaString(configuration.ptr[i].key) == c.key) {
+				c.value = FromDeltaString(configuration.ptr[i].value);
+			}
 		}
 	};
-	ffi::visit_metadata_configuration(snapshot, &ctx, visitor);
+	// The metadata view is borrowed for the callback only; the value is copied out
+	ffi::snapshot_visit_metadata(snapshot, &ctx, visitor);
 	return ctx.value;
 }
 
 namespace {
 struct KernelProtocol {
 	int32_t min_reader = 0;
+	unordered_set<string> reader_features;
 	unordered_set<string> writer_features;
 };
 } // namespace
@@ -1231,9 +1442,8 @@ static KernelProtocol ReadProtocol(ffi::SharedSnapshot *snapshot) {
 		static_cast<KernelProtocol *>(context)->min_reader = min_reader;
 	};
 	auto visit_feature = [](ffi::NullableCvoid context, bool is_reader, ffi::KernelStringSlice name) {
-		if (!is_reader) {
-			static_cast<KernelProtocol *>(context)->writer_features.insert(KernelUtils::FromDeltaString(name));
-		}
+		auto &protocol = *static_cast<KernelProtocol *>(context);
+		(is_reader ? protocol.reader_features : protocol.writer_features).insert(KernelUtils::FromDeltaString(name));
 	};
 	auto protocol = ffi::snapshot_get_protocol(snapshot);
 	ffi::visit_protocol(protocol, &result, visit_versions, visit_feature);
@@ -1243,6 +1453,20 @@ static KernelProtocol ReadProtocol(ffi::SharedSnapshot *snapshot) {
 
 bool KernelUtils::HasWriterFeature(ffi::SharedSnapshot *snapshot, const string &feature) {
 	return ReadProtocol(snapshot).writer_features.count(feature) > 0;
+}
+
+string KernelUtils::FindUnsupportedTableFeature(ffi::SharedSnapshot *snapshot) {
+	// Kernel v0.31 reads tables with `file` columns and hands such a column to the schema visitor as its physical
+	// struct, so DuckDB would scan it without kernel's locator checks and write it as a plain STRUCT, without the
+	// Parquet FILE annotation or those checks
+	static const char *const UNSUPPORTED[] = {"fileType", "fileType-preview"};
+	auto protocol = ReadProtocol(snapshot);
+	for (auto feature : UNSUPPORTED) {
+		if (protocol.reader_features.count(feature) || protocol.writer_features.count(feature)) {
+			return feature;
+		}
+	}
+	return string();
 }
 
 //! The protocol's columnMapping feature, judged as the kernel judges it: reader version 2 implies it, reader version 3
@@ -1344,7 +1568,7 @@ static ffi::ExternResult<uintptr_t> VisitColumnPath(const vector<string> &col_pa
 	for (auto &part : col_path) {
 		parts.push_back(KernelUtils::ToDeltaString(part));
 	}
-	return ffi::visit_expression_column(state, parts.data(), parts.size(), DuckDBEngineError::AllocateError);
+	return ffi::visit_expression_column(state, parts.data(), parts.size(), DuckDBEngineError::Allocators());
 }
 
 uintptr_t PredicateVisitor::VisitConstantFilter(const vector<string> &col_path, ExpressionType comparison_type,
@@ -1389,7 +1613,7 @@ uintptr_t PredicateVisitor::VisitConstantFilter(const vector<string> &col_path, 
 		// foo(std::string(...).c_str())
 		auto str = StringValue::Get(value);
 		auto maybe_right = ffi::visit_expression_literal_string(state, KernelUtils::ToDeltaString(str),
-		                                                        DuckDBEngineError::AllocateError);
+		                                                        DuckDBEngineError::Allocators());
 		auto right_res = KernelUtils::TryUnpackResult(maybe_right, right);
 		if (right_res.HasError()) {
 			error_data = right_res;
@@ -1427,7 +1651,7 @@ uintptr_t PredicateVisitor::VisitConstantFilter(const vector<string> &col_path, 
 			value_lo = (uint64_t)v;
 		}
 		auto maybe_right = ffi::visit_expression_literal_decimal(state, value_hi, value_lo, precision, scale,
-		                                                         DuckDBEngineError::AllocateError);
+		                                                         DuckDBEngineError::Allocators());
 		auto right_res = KernelUtils::TryUnpackResult(maybe_right, right);
 		if (right_res.HasError()) {
 			error_data = right_res;

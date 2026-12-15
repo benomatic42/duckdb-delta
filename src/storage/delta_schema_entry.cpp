@@ -203,6 +203,7 @@ shared_ptr<DeltaMultiFileList> DeltaSchemaEntry::CreateFileList(ClientContext &c
 	if (delta_catalog.max_catalog_version >= 0) {
 		snapshot->max_catalog_version = delta_catalog.max_catalog_version;
 	}
+	snapshot->has_parent_catalog = !delta_catalog.parent_catalog_name.empty();
 
 	return snapshot;
 }

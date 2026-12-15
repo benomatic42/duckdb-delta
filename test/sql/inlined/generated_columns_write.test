@@ -1,0 +1,50 @@
+# name: test/sql/inlined/generated_columns_write.test
+# description: a table with generated columns reads, and a write to it is refused before any data file is written
+# group: [inlined]
+
+require parquet
+
+require delta
+
+query II
+SELECT * FROM delta_scan('data/inlined/generated_columns/generated');
+----
+
+statement ok
+FROM copy_dir('data/inlined/generated_columns/generated', '{TEMP_DIR}/generated_columns_write/generated');
+
+statement ok
+ATTACH '{TEMP_DIR}/generated_columns_write/generated' AS generated (TYPE delta);
+
+statement error
+INSERT INTO generated VALUES (1, 2);
+----
+Not implemented Error: Delta table "generated" has generated columns, which duckdb-delta cannot write yet
+
+statement error
+INSERT INTO generated (i) VALUES (1);
+----
+has generated columns
+
+statement ok
+DETACH generated;
+
+query I
+SELECT count(*) FROM glob('{TEMP_DIR}/generated_columns_write/generated/*.parquet');
+----
+0
+
+# The feature alone, which Spark lists on tables without generated columns, does not stop a write
+statement ok
+FROM copy_dir('data/inlined/generated_columns/feature_only', '{TEMP_DIR}/generated_columns_write/feature_only');
+
+statement ok
+ATTACH '{TEMP_DIR}/generated_columns_write/feature_only' AS feature_only (TYPE delta);
+
+statement ok
+INSERT INTO feature_only VALUES (1, 2);
+
+query II
+FROM feature_only;
+----
+1	2

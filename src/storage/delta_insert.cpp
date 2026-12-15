@@ -1099,11 +1099,18 @@ PhysicalOperator &DeltaCatalog::PlanInsert(ClientContext &context, PhysicalPlanG
 	}
 
 	// The table entry carries no DEFAULT, so the binder fills an omitted column with NULL instead of the table's
-	// default. Refused per table, not per statement, like the kernel's refusal of `generatedColumns`.
+	// default. Refused per table, not per statement, and on the feature alone, which is stricter than kernel (it asks
+	// only when a column has a default): Spark may add a default to any column later.
 	if (table_entry->snapshot->AllowsColumnDefaults()) {
 		throw NotImplementedException("Delta table \"%s\" uses the 'allowColumnDefaults' writer feature (column "
 		                              "DEFAULT values), which duckdb-delta cannot write yet. Refusing the write "
 		                              "rather than committing NULL where the table's default belongs.",
+		                              table_entry->name.GetIdentifierName());
+	}
+	// Kernel (v0.31+) lets a writer that computes and checks generated values write, and refuses the commit of one
+	// that does not, after the data files are written
+	if (table_entry->snapshot->HasGeneratedColumns()) {
+		throw NotImplementedException("Delta table \"%s\" has generated columns, which duckdb-delta cannot write yet",
 		                              table_entry->name.GetIdentifierName());
 	}
 

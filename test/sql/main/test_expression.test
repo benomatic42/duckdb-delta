@@ -6,6 +6,13 @@ require parquet
 
 require delta
 
+# Kernel's test expression holds expression kinds DuckDB does not translate: the call fails with an error instead of
+# reaching an empty slot of the visitor
+statement error
+SELECT get_delta_test_expression();
+----
+is not supported yet
+
 # TODO: why does result checker fail?
 mode skip
 

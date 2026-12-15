@@ -1,0 +1,128 @@
+# name: test/sql/main/max_catalog_version_plain_table.test
+# description: max_catalog_version on a table that is not catalog-managed is refused, unless a parent catalog gave it
+# group: [main]
+
+#
+# Kernel (v0.31+) applies max_catalog_version to any table, so that a table its catalog downgraded from catalog-managed
+# still reads within the catalog's bound. DuckDB keeps that for a table a parent catalog attached (Unity Catalog sets
+# parent_catalog with the bound), and refuses a bound given without one, which would silently read an older version.
+
+require parquet
+
+require delta
+
+statement ok
+ATTACH '{TEMP_DIR}/mcv_plain' AS mcv_plain (TYPE delta);
+
+statement ok
+CREATE TABLE mcv_plain.mcv_plain (i INTEGER);
+
+statement ok
+INSERT INTO mcv_plain.mcv_plain VALUES (1);
+
+statement ok
+INSERT INTO mcv_plain.mcv_plain VALUES (2);
+
+statement ok
+DETACH mcv_plain;
+
+statement error
+SELECT count(*) FROM delta_scan('{TEMP_DIR}/mcv_plain', max_catalog_version => 1);
+----
+Invalid Input Error: max_catalog_version is set, but the Delta table at
+
+statement error
+SELECT count(*) FROM delta_scan('{TEMP_DIR}/mcv_plain', max_catalog_version => 1);
+----
+is not catalog-managed at version 1: a catalog bound applies only to a catalog-managed table
+
+statement error
+SELECT count(*) FROM delta_scan('{TEMP_DIR}/mcv_plain', max_catalog_version => 1);
+----
+Remove max_catalog_version, and use version => N to read an earlier version.
+
+# Time travel with a bound is refused too: the version read is not catalog-managed
+statement error
+SELECT count(*) FROM delta_scan('{TEMP_DIR}/mcv_plain', version => 0, max_catalog_version => 2);
+----
+is not catalog-managed at version 0
+
+statement error
+SELECT count(*) FROM delta_scan('{TEMP_DIR}/mcv_plain', timestamp => now(), max_catalog_version => 1);
+----
+is not catalog-managed
+
+statement ok
+ATTACH '{TEMP_DIR}/mcv_plain' AS mcv_bare (TYPE delta, max_catalog_version 1);
+
+statement error
+SELECT count(*) FROM mcv_bare;
+----
+is not catalog-managed at version 1: a catalog bound applies only to a catalog-managed table
+
+statement error
+SELECT count(*) FROM mcv_bare AT (VERSION => 1);
+----
+is not catalog-managed
+
+statement error
+SELECT count(*) FROM mcv_bare AT (TIMESTAMP => now());
+----
+is not catalog-managed
+
+# A write through the attach is refused while planning, before any data file is written
+query I
+SELECT count(*) FROM glob('{TEMP_DIR}/mcv_plain/*.parquet');
+----
+2
+
+statement error
+INSERT INTO mcv_bare VALUES (3);
+----
+is not catalog-managed
+
+query I
+SELECT count(*) FROM glob('{TEMP_DIR}/mcv_plain/*.parquet');
+----
+2
+
+statement ok
+DETACH mcv_bare;
+
+# As a parent catalog attaches a table it downgraded from catalog-managed: the bound is a version limit
+statement ok
+ATTACH '{TEMP_DIR}/mcv_plain' AS mcv_parent (TYPE delta, parent_catalog 'some_catalog', max_catalog_version 1);
+
+query I
+SELECT count(*) FROM mcv_parent;
+----
+1
+
+query I
+SELECT count(*) FROM mcv_parent AT (VERSION => 0);
+----
+0
+
+# A commit past the bound does not move it
+statement ok
+ATTACH '{TEMP_DIR}/mcv_plain' AS mcv_writer (TYPE delta);
+
+statement ok
+INSERT INTO mcv_writer VALUES (3);
+
+statement ok
+DETACH mcv_writer;
+
+query I
+SELECT count(*) FROM mcv_parent;
+----
+1
+
+statement ok
+DETACH mcv_parent;
+
+# Without a bound the table reads as usual
+query I
+SELECT count(*) FROM delta_scan('{TEMP_DIR}/mcv_plain');
+----
+3

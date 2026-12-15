@@ -80,7 +80,7 @@ static ffi::ExclusiveEngineBuilder *CreateBuilder(ClientContext &context, const 
 	    !StringUtil::StartsWith(path, "azure://") && !StringUtil::StartsWith(path, "az://") &&
 	    !StringUtil::StartsWith(path, "abfs://") && !StringUtil::StartsWith(path, "abfss://")) {
 		auto interface_builder_res =
-		    ffi::get_engine_builder(KernelUtils::ToDeltaString(path), DuckDBEngineError::AllocateError);
+		    ffi::get_engine_builder(KernelUtils::ToDeltaString(path), DuckDBEngineError::Allocators());
 
 		ffi::ExclusiveEngineBuilder *return_value;
 		auto res = KernelUtils::TryUnpackResult(interface_builder_res, return_value);
@@ -196,7 +196,7 @@ static ffi::ExclusiveEngineBuilder *CreateBuilder(ClientContext &context, const 
 	}
 
 	auto interface_builder_res =
-	    ffi::get_engine_builder(KernelUtils::ToDeltaString(cleaned_path), DuckDBEngineError::AllocateError);
+	    ffi::get_engine_builder(KernelUtils::ToDeltaString(cleaned_path), DuckDBEngineError::Allocators());
 
 	auto res = KernelUtils::TryUnpackResult(interface_builder_res, builder);
 	if (res.HasError()) {
@@ -906,12 +906,14 @@ OpenFileInfo DeltaMultiFileList::GetFile(idx_t i) const {
 	return GetFileInternal(i);
 }
 
-// Kernel refuses a catalog-managed table without max_catalog_version -- its newest commit may be
-// catalog-tracked and not yet backfilled. Catch that kernel/API error, and rephrase it for users.
+// Kernel refuses the latest snapshot of a catalog-managed table without max_catalog_version -- its newest commit may
+// be catalog-tracked and not yet backfilled; an explicit version reads a published commit. Catch that kernel/API
+// error, and rephrase it for users. Also refuses a catalog bound on a table that is not catalog-managed unless a parent
+// catalog gave it, and a table whose features DuckDB does not support.
 ffi::Handle<ffi::SharedSnapshot>
 DeltaMultiFileList::BuildSnapshot(ffi::Handle<ffi::ExclusiveSnapshotBuilder> builder) const {
-	ffi::Handle<ffi::SharedSnapshot> built;
-	auto res = KernelUtils::TryUnpackResult(ffi::snapshot_builder_build(builder), built);
+	ffi::Handle<ffi::SharedSnapshot> built_ptr;
+	auto res = KernelUtils::TryUnpackResult(ffi::snapshot_builder_build(builder), built_ptr);
 	if (res.HasError()) {
 		if (KernelUtils::IsMissingMaxCatalogVersion(res)) {
 			throw InvalidInputException(
@@ -922,7 +924,24 @@ DeltaMultiFileList::BuildSnapshot(ffi::Handle<ffi::ExclusiveSnapshotBuilder> bui
 		}
 		res.Throw();
 	}
-	return built;
+	// Freed on a refusal below
+	KernelSnapshot built(built_ptr);
+	// Kernel (v0.31+) takes the bound as a version limit on any table, so that a table its catalog downgraded from
+	// catalog-managed still reads within the catalog's bound. Given without a catalog, on a version that is not
+	// catalog-managed, it is a mistake that can silently read an older version: refuse it, as kernel v0.30 did.
+	if (max_catalog_version >= 0 && !has_parent_catalog && !KernelUtils::IsCatalogManaged(built.get())) {
+		throw InvalidInputException(
+		    "max_catalog_version is set, but the Delta table at '%s' is not catalog-managed at version %llu: a catalog "
+		    "bound applies only to a catalog-managed table. Remove max_catalog_version, and use version => N to read "
+		    "an earlier version.",
+		    paths[0].path, ffi::version(built.get()));
+	}
+	auto unsupported_feature = KernelUtils::FindUnsupportedTableFeature(built.get());
+	if (!unsupported_feature.empty()) {
+		throw NotImplementedException("Table at '%s' uses the Delta table feature '%s', which DuckDB does not support",
+		                              paths[0].path, unsupported_feature);
+	}
+	return built.release();
 }
 
 // req: this.lock must already be owned
@@ -1493,6 +1512,16 @@ bool DeltaMultiFileList::AllowsColumnDefaults() const {
 	EnsureSnapshotInitialized();
 	auto snapshot_ref = snapshot->GetLockingRef();
 	return KernelUtils::HasWriterFeature(snapshot_ref.GetPtr(), "allowColumnDefaults");
+}
+
+bool DeltaMultiFileList::HasGeneratedColumns() const {
+	unique_lock<mutex> lck(lock);
+	EnsureSnapshotInitialized();
+	auto snapshot_ref = snapshot->GetLockingRef();
+	// As kernel judges it: the feature and a field with a generation expression. Spark lists the feature on tables
+	// without any, which are writable. A key match in the schema JSON errs on the side of refusing.
+	return KernelUtils::HasWriterFeature(snapshot_ref.GetPtr(), "generatedColumns") &&
+	       StringUtil::Contains(KernelUtils::ReadSchemaString(snapshot_ref.GetPtr()), "\"delta.generationExpression\"");
 }
 
 vector<NestedNotNullConstraint> DeltaMultiFileList::GetNestedNotNullConstraints() const {

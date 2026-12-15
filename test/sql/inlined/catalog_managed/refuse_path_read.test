@@ -14,8 +14,9 @@ require delta
 # -----------------------------------------------------------------------------
 # delta_scan of a catalog-managed table
 #
-# The kernel itself refuses to open the snapshot without max_catalog_version; what we check here is
-# that the refusal reaches the user as something they can act on.
+# The kernel itself refuses to open the latest snapshot without max_catalog_version; what we check here
+# is that the refusal reaches the user as something they can act on. An explicit version is read
+# (explicit_version_read.test).
 #
 
 statement error

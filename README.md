@@ -195,6 +195,11 @@ GENERATED_DATA_AVAILABLE=1 make test
 
 # Updating delta-kernel-rs / FFI version
 
-Simply update the `GIT_TAG` definition found in `./CMakeLists.txt` and (re-)run
+Update the `GIT_TAG` definition found in `./CMakeLists.txt` and (re-)run
 `make clean <debug|release>`. The FFI header is included directly from the
-cargo build, and any breakage from the update should show up immediately.
+cargo build, so changed signatures show up as build errors. Changes that still
+compile need a look too: the breaking changes in kernel's `CHANGELOG.md`, new
+slots of the expression visitor (`KernelExpressionVisitor::CreateVisitor`), the
+table property and feature lists in `src/delta_table_properties.cpp`, and the
+features kernel newly supports that DuckDB must still refuse
+(`KernelUtils::FindUnsupportedTableFeature`, `DeltaCatalog::PlanInsert`).

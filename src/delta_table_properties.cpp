@@ -5,7 +5,7 @@
 
 namespace duckdb {
 
-//! Kernel v0.30.1, kernel/src/table_properties/mod.rs (the keys deserialize.rs parses)
+//! Kernel v0.31.0, kernel/src/table_properties/mod.rs (the keys deserialize.rs parses)
 static const char *const KERNEL_TABLE_PROPERTIES[] = {
     "delta.appendOnly",
     "delta.autoOptimize.autoCompact",
@@ -24,6 +24,7 @@ static const char *const KERNEL_TABLE_PROPERTIES[] = {
     "delta.enableIcebergCompatV1",
     "delta.enableIcebergCompatV2",
     "delta.enableIcebergCompatV3",
+    "delta.enableIcebergNativeV4",
     "delta.isolationLevel",
     "delta.logRetentionDuration",
     "delta.enableExpiredLogCleanup",
@@ -42,6 +43,7 @@ static const char *const KERNEL_TABLE_PROPERTIES[] = {
     "delta.enableInCommitTimestamps",
     "delta.inCommitTimestampEnablementVersion",
     "delta.inCommitTimestampEnablementTimestamp",
+    "delta.fileType.writeLocation",
 };
 
 //! Not a kernel property, but duckdb-delta reads it (it allows shredded VARIANT files), so kernel is the one to
@@ -50,12 +52,15 @@ static const char *const DUCKDB_DELTA_TABLE_PROPERTIES[] = {
     "delta.enableVariantShredding",
 };
 
-//! Kernel v0.30.1, kernel/src/table_features/mod.rs (TableFeature's names)
+//! Kernel v0.31.0, kernel/src/table_features/mod.rs (TableFeature's names)
 static const char *const KERNEL_TABLE_FEATURES[] = {
     "appendOnly",
     "invariants",
     "checkConstraints",
     "changeDataFeed",
+    "checkpointProtection",
+    "collations",
+    "collations-preview",
     "generatedColumns",
     "identityColumns",
     "inCommitTimestamp",
@@ -71,6 +76,8 @@ static const char *const KERNEL_TABLE_FEATURES[] = {
     "catalogOwned-preview",
     "columnMapping",
     "deletionVectors",
+    "fileType",
+    "fileType-preview",
     "timestampNtz",
     "typeWidening",
     "typeWidening-preview",
@@ -83,6 +90,13 @@ static const char *const KERNEL_TABLE_FEATURES[] = {
     "adaptiveMetadata-preview",
     "allowColumnDefaults",
     "geospatial",
+};
+
+//! Kernel (v0.31+) lets CREATE set these, but DuckDB's Parquet writer does not follow them yet, so a table would
+//! record a setting its DuckDB-written files do not have. (delta.parquet.format.version is not followed either, but
+//! is accepted: CREATE has taken it since kernel v0.30.1.)
+static const char *const UNHONORED_TABLE_PROPERTIES[] = {
+    "delta.parquet.compression.codec",
 };
 
 static const char *const PROTOCOL_PROPERTIES[] = {
@@ -132,11 +146,21 @@ void DeltaTableProperties::ThrowIfUnknownDeltaKey(const string &key, const strin
 		return;
 	}
 	if (known) {
-		throw InvalidInputException("%s: Delta table property keys are case-sensitive: '%s' is spelled '%s'", statement,
-		                            key, *known);
+		throw InvalidInputException("%s: '%s' must be spelled '%s': DuckDB matches Delta table property keys exactly",
+		                            statement, key, *known);
 	}
 	auto candidates = StringUtil::CandidatesMessage(StringUtil::TopNJaroWinkler(KnownKeys(), key, 3), "Did you mean");
 	throw InvalidInputException("%s: unknown Delta table property '%s'\n%s", statement, key, candidates);
+}
+
+void DeltaTableProperties::ThrowIfUnhonoredKey(const string &key, const string &statement) {
+	for (auto unhonored : UNHONORED_TABLE_PROPERTIES) {
+		if (StringUtil::CIEquals(key, unhonored)) {
+			throw NotImplementedException("%s: Delta table property '%s' is not supported: DuckDB does not apply it to "
+			                              "the data files it writes",
+			                              statement, unhonored);
+		}
+	}
 }
 
 } // namespace duckdb

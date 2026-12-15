@@ -1,0 +1,39 @@
+# name: test/sql/inlined/catalog_managed/explicit_version_read.test
+# description: a catalog-managed table read straight off storage at an explicit version reads that published commit
+# group: [catalog_managed]
+
+#
+# Kernel (v0.31+) refuses only the latest snapshot of a catalog-managed table without max_catalog_version
+# (refuse_path_read.test): that one may lag commits only the catalog knows. An explicit version is a published
+# commit or a missing one, never stale rows.
+
+require parquet
+
+require delta
+
+query I
+SELECT count(*) FROM delta_scan('data/inlined/catalog_managed/delta_lake', version => 0);
+----
+10
+
+statement ok
+ATTACH 'data/inlined/catalog_managed/delta_lake' AS cm_v0 (TYPE delta, VERSION 0);
+
+query I
+SELECT count(*) FROM cm_v0;
+----
+10
+
+statement ok
+ATTACH 'data/inlined/catalog_managed/delta_lake' AS cm_latest (TYPE delta);
+
+query I
+SELECT count(*) FROM cm_latest AT (VERSION => 0);
+----
+10
+
+# A version the log does not have (e.g. one only staged in the catalog) is an error
+statement error
+SELECT count(*) FROM delta_scan('data/inlined/catalog_managed/delta_lake', version => 1);
+----
+MissingVersionError

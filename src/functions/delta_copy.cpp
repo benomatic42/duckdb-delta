@@ -37,8 +37,8 @@ protected:
 };
 
 //! COPY lowercases option names and does not parse a dotted one, while Delta property keys are dotted and
-//! case-sensitive (`delta.columnMapping.mode`), so the table properties come as one option, a MAP or a STRUCT, keys
-//! as given: `WITH_PROPERTIES {...}`, after CREATE's `WITH (...)`
+//! duckdb-delta takes them as spelled (`delta.columnMapping.mode`), so the table properties come as one option, a MAP
+//! or a STRUCT, keys as given: `WITH_PROPERTIES {...}`, after CREATE's `WITH (...)`
 static vector<pair<string, string>> GetWithProperties(const vector<Value> &values) {
 	if (values.size() != 1 || values[0].IsNull()) {
 		throw BinderException("Delta COPY TO: WITH_PROPERTIES takes one MAP or STRUCT, e.g. "
@@ -51,6 +51,7 @@ static vector<pair<string, string>> GetWithProperties(const vector<Value> &value
 			throw BinderException("NULL is not a valid value for Delta table property '%s'", key);
 		}
 		DeltaTableProperties::ThrowIfUnknownDeltaKey(key, "Delta COPY TO");
+		DeltaTableProperties::ThrowIfUnhonoredKey(key, "Delta COPY TO");
 		result.emplace_back(key, property.ToString());
 	};
 	switch (value.type().id()) {
@@ -139,6 +140,7 @@ BoundStatement DeltaCopyPlan(Binder &binder, CopyStatement &stmt) {
 			if (option.second.size() != 1 || option.second[0].IsNull()) {
 				throw BinderException("Delta COPY TO: table property '%s' takes one value", *known);
 			}
+			DeltaTableProperties::ThrowIfUnhonoredKey(*known, "Delta COPY TO");
 			bare_properties.emplace_back(*known, option.second[0].ToString());
 			continue;
 		}

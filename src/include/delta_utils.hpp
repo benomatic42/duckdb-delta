@@ -21,19 +21,32 @@
 namespace duckdb {
 class DatabaseInstance;
 
-// Allocator for errors that the kernel might throw
-struct DuckDBEngineError : ffi::EngineError {
-	// Allocate a DuckDBEngineError, function ptr passed to kernel for error allocation
-	static ffi::EngineError *AllocateError(ffi::FFIKernelError etype, ffi::KernelStringSlice msg);
-	static ffi::EngineError *AllocateError(ffi::FFIKernelError etype, const string &msg);
+// Errors that kernel hands back through ExternResult. Kernel builds them with the callbacks of Allocators(); each
+// is owned by us and consumed by IntoString.
+struct DuckDBEngineError {
+	// The callback table passed to kernel for error allocation; static, so it outlives every builder and engine
+	// that keeps a copy of it
+	static const ffi::ErrorAllocators *Allocators();
 	// Convert a kernel error enum to a string
 	static string KernelErrorEnumToString(ffi::FFIKernelError err);
 
 	// Return the error as a string (WARNING: consumes the object by calling `delete this`)
 	string IntoString();
 
+	// Set for a Delta error (a named Delta error condition such as DELTA_PATH_DOES_NOT_EXIST); empty for a
+	// kernel error, which carries etype instead
+	string delta_condition;
+	// The SQLSTATE of a Delta error, when kernel defines one
+	string sql_state;
+	ffi::FFIKernelError etype = ffi::FFIKernelError::UnknownError;
 	// The error message from Kernel
 	string error_message;
+	// The messages of the error's causes, immediate cause first
+	vector<string> sources;
+
+private:
+	static void *AllocateKernelError(void *context, const ffi::KernelErrorInfo *info);
+	static void *AllocateDeltaError(void *context, const ffi::DeltaErrorInfo *info);
 };
 
 //! Object to pass catalog information about a table's latest log entries to the kernel
@@ -91,10 +104,14 @@ struct KernelUtils {
 	// Read `delta.columnMapping.mode` from the snapshot's table-property
 	// configuration. Returns NONE when the property is absent or `"none"`, or the protocol lacks the feature.
 	static DeltaColumnMappingMode ReadColumnMappingMode(ffi::SharedSnapshot *snapshot);
+	//! The snapshot's schema, as the JSON the log holds
+	static string ReadSchemaString(ffi::SharedSnapshot *snapshot);
 	//! A table property from the snapshot's configuration, as written in the log; empty when absent.
 	static string ReadTableProperty(ffi::SharedSnapshot *snapshot, const string &key);
 	//! Is `feature` among the protocol's writer features? Always false for a protocol below writer version 7.
 	static bool HasWriterFeature(ffi::SharedSnapshot *snapshot, const string &feature);
+	//! The first table feature of the snapshot's protocol that kernel supports but DuckDB does not; empty if none
+	static string FindUnsupportedTableFeature(ffi::SharedSnapshot *snapshot);
 
 	static void *StringAllocationNew(const struct ffi::KernelStringSlice slice) {
 		return new string(slice.ptr, slice.len);
@@ -238,6 +255,20 @@ private:
 	static void VisitSubtractionExpression(void *state, uintptr_t sibling_list_id, uintptr_t child_list_id);
 	static void VisitDivideExpression(void *state, uintptr_t sibling_list_id, uintptr_t child_list_id);
 	static void VisitCoalesceExpression(void *state, uintptr_t sibling_list_id, uintptr_t child_list_id);
+
+	// Kernel calls every slot of the visitor without a null check, so each expression kind DuckDB does not translate
+	// gets a slot that records the refusal
+	static void SetUnsupported(void *state, const char *expression_kind);
+	static void VisitToJsonExpression(void *state, uintptr_t sibling_list_id, uintptr_t child_list_id,
+	                                  bool full_precision_timestamps);
+	static void VisitMapToStructExpression(void *state, uintptr_t sibling_list_id, uintptr_t child_list_id,
+	                                       const ffi::FfiMapToStructOptions *options);
+	static void VisitHasUriSchemeExpression(void *state, uintptr_t sibling_list_id, uintptr_t child_list_id);
+	static void VisitUriEncodeFileLocationExpression(void *state, uintptr_t sibling_list_id, uintptr_t child_list_id);
+	static void VisitMapLenExpression(void *state, uintptr_t sibling_list_id, uintptr_t child_list_id);
+	static void VisitMapHasKeyExpression(void *state, uintptr_t sibling_list_id, uintptr_t child_list_id);
+	static void VisitCaseWhenExpression(void *state, uintptr_t sibling_list_id, uintptr_t condition_list_id,
+	                                    uintptr_t result_list_id, uintptr_t else_list_id);
 	static void VisitMultiplyExpression(void *state, uintptr_t sibling_list_id, uintptr_t child_list_id);
 
 	template <ExpressionType EXPRESSION_TYPE, typename EXPRESSION_TYPENAME>

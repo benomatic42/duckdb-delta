@@ -221,7 +221,7 @@ name	x
 statement error
 COPY (SELECT 1 AS i) TO '{TEMP_DIR}/copy_bad_props' (FORMAT delta, WITH_PROPERTIES {'delta.columnmapping.mode': 'name'});
 ----
-Delta table property keys are case-sensitive: 'delta.columnmapping.mode' is spelled 'delta.columnMapping.mode'
+'delta.columnmapping.mode' must be spelled 'delta.columnMapping.mode': DuckDB matches Delta table property keys exactly
 
 statement error
 COPY (SELECT 1 AS i) TO '{TEMP_DIR}/copy_bad_props' (FORMAT delta, WITH_PROPERTIES {'delta.columnMapping.mod': 'name'});
@@ -339,7 +339,8 @@ SELECT count(*) FROM glob('{TEMP_DIR}/copy_map_list_key/**');
 ----
 0
 
-# Delta has no collations: the table would compare case-sensitively, so COPY refuses a collated column, at any depth
+# duckdb-delta writes no Delta collation annotation: the table would compare case-sensitively,
+# so COPY refuses a collated column, at any depth
 statement error
 COPY (SELECT 1 AS i, 'x' COLLATE nocase AS s) TO '{TEMP_DIR}/copy_collated' (FORMAT delta);
 ----
@@ -474,3 +475,14 @@ query I
 SELECT count(*) FROM glob('{TEMP_DIR}/copy_race/*.parquet');
 ----
 1
+
+# The codec, which DuckDB's writer does not follow, is refused in either form
+statement error
+COPY (SELECT 1 AS i) TO '{TEMP_DIR}/copy_codec' (FORMAT delta, WITH_PROPERTIES {'delta.parquet.compression.codec': 'zstd'});
+----
+Not implemented Error: Delta COPY TO: Delta table property 'delta.parquet.compression.codec' is not supported
+
+statement error
+COPY (SELECT 1 AS i) TO '{TEMP_DIR}/copy_codec' (FORMAT delta, "delta.parquet.compression.codec" 'zstd');
+----
+Delta table property 'delta.parquet.compression.codec' is not supported

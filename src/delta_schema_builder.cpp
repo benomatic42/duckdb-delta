@@ -63,8 +63,7 @@ optional_ptr<const LogicalType> DeltaSchemaBuilder::FindUnsupportedType(const Lo
 uintptr_t DeltaSchemaBuilder::VisitField(ffi::KernelSchemaVisitorState *state, const string &name,
                                          const LogicalType &type, bool nullable) {
 	auto name_slice = KernelUtils::ToDeltaString(name);
-	// Explicitly typed: AllocateError is overloaded, so `auto` cannot pick an overload here.
-	ffi::AllocateErrorFn allocate_error = DuckDBEngineError::AllocateError;
+	auto error_allocators = DuckDBEngineError::Allocators();
 
 	// FindUnsupportedType is the one list of the types Delta can store; every type it accepts has a case below
 	auto unsupported = FindUnsupportedType(type);
@@ -79,32 +78,32 @@ uintptr_t DeltaSchemaBuilder::VisitField(ffi::KernelSchemaVisitorState *state, c
 	// Mirrors SchemaVisitor's kernel->DuckDB mapping, so a create/read round trip is lossless.
 	switch (type.id()) {
 	case LogicalTypeId::BOOLEAN:
-		return Unpack(ffi::visit_field_boolean(state, name_slice, nullable, nullptr, allocate_error));
+		return Unpack(ffi::visit_field_boolean(state, name_slice, nullable, nullptr, error_allocators));
 	case LogicalTypeId::TINYINT:
-		return Unpack(ffi::visit_field_byte(state, name_slice, nullable, nullptr, allocate_error));
+		return Unpack(ffi::visit_field_byte(state, name_slice, nullable, nullptr, error_allocators));
 	case LogicalTypeId::SMALLINT:
-		return Unpack(ffi::visit_field_short(state, name_slice, nullable, nullptr, allocate_error));
+		return Unpack(ffi::visit_field_short(state, name_slice, nullable, nullptr, error_allocators));
 	case LogicalTypeId::INTEGER:
-		return Unpack(ffi::visit_field_integer(state, name_slice, nullable, nullptr, allocate_error));
+		return Unpack(ffi::visit_field_integer(state, name_slice, nullable, nullptr, error_allocators));
 	case LogicalTypeId::BIGINT:
-		return Unpack(ffi::visit_field_long(state, name_slice, nullable, nullptr, allocate_error));
+		return Unpack(ffi::visit_field_long(state, name_slice, nullable, nullptr, error_allocators));
 	case LogicalTypeId::FLOAT:
-		return Unpack(ffi::visit_field_float(state, name_slice, nullable, nullptr, allocate_error));
+		return Unpack(ffi::visit_field_float(state, name_slice, nullable, nullptr, error_allocators));
 	case LogicalTypeId::DOUBLE:
-		return Unpack(ffi::visit_field_double(state, name_slice, nullable, nullptr, allocate_error));
+		return Unpack(ffi::visit_field_double(state, name_slice, nullable, nullptr, error_allocators));
 	case LogicalTypeId::VARCHAR:
-		return Unpack(ffi::visit_field_string(state, name_slice, nullable, nullptr, allocate_error));
+		return Unpack(ffi::visit_field_string(state, name_slice, nullable, nullptr, error_allocators));
 	case LogicalTypeId::BLOB:
-		return Unpack(ffi::visit_field_binary(state, name_slice, nullable, nullptr, allocate_error));
+		return Unpack(ffi::visit_field_binary(state, name_slice, nullable, nullptr, error_allocators));
 	case LogicalTypeId::DATE:
-		return Unpack(ffi::visit_field_date(state, name_slice, nullable, nullptr, allocate_error));
+		return Unpack(ffi::visit_field_date(state, name_slice, nullable, nullptr, error_allocators));
 	case LogicalTypeId::TIMESTAMP_TZ:
-		return Unpack(ffi::visit_field_timestamp(state, name_slice, nullable, nullptr, allocate_error));
+		return Unpack(ffi::visit_field_timestamp(state, name_slice, nullable, nullptr, error_allocators));
 	case LogicalTypeId::TIMESTAMP:
-		return Unpack(ffi::visit_field_timestamp_ntz(state, name_slice, nullable, nullptr, allocate_error));
+		return Unpack(ffi::visit_field_timestamp_ntz(state, name_slice, nullable, nullptr, error_allocators));
 	case LogicalTypeId::DECIMAL:
 		return Unpack(ffi::visit_field_decimal(state, name_slice, DeltaDecimal::Precision(type),
-		                                       DecimalType::GetScale(type), nullable, nullptr, allocate_error));
+		                                       DecimalType::GetScale(type), nullable, nullptr, error_allocators));
 	case LogicalTypeId::VARIANT: {
 		// Delta declares a variant by its unshredded physical struct (metadata, value) no matter how files
 		// are shredded later; shredding is a per-file parquet layout, allowed only when
@@ -113,12 +112,12 @@ uintptr_t DeltaSchemaBuilder::VisitField(ffi::KernelSchemaVisitorState *state, c
 		const string metadata_name = "metadata";
 		const string value_name = "value";
 		uintptr_t physical_ids[2] = {Unpack(ffi::visit_field_binary(state, KernelUtils::ToDeltaString(metadata_name),
-		                                                            false, nullptr, allocate_error)),
+		                                                            false, nullptr, error_allocators)),
 		                             Unpack(ffi::visit_field_binary(state, KernelUtils::ToDeltaString(value_name),
-		                                                            false, nullptr, allocate_error))};
+		                                                            false, nullptr, error_allocators))};
 		auto physical_id =
-		    Unpack(ffi::visit_field_struct(state, name_slice, physical_ids, 2, false, nullptr, allocate_error));
-		return Unpack(ffi::visit_field_variant(state, name_slice, physical_id, nullable, nullptr, allocate_error));
+		    Unpack(ffi::visit_field_struct(state, name_slice, physical_ids, 2, false, nullptr, error_allocators));
+		return Unpack(ffi::visit_field_variant(state, name_slice, physical_id, nullable, nullptr, error_allocators));
 	}
 	case LogicalTypeId::STRUCT: {
 		auto &children = StructType::GetChildTypes(type);
@@ -127,16 +126,16 @@ uintptr_t DeltaSchemaBuilder::VisitField(ffi::KernelSchemaVisitorState *state, c
 			child_ids.push_back(VisitField(state, children[i].first.GetIdentifierName(), children[i].second, true));
 		}
 		return Unpack(ffi::visit_field_struct(state, name_slice, child_ids.data(), child_ids.size(), nullable, nullptr,
-		                                      allocate_error));
+		                                      error_allocators));
 	}
 	case LogicalTypeId::LIST: {
 		auto element_id = VisitField(state, "element", ListType::GetChildType(type), true);
-		return Unpack(ffi::visit_field_array(state, name_slice, element_id, nullable, nullptr, allocate_error));
+		return Unpack(ffi::visit_field_array(state, name_slice, element_id, nullable, nullptr, error_allocators));
 	}
 	case LogicalTypeId::MAP: {
 		auto key_id = VisitField(state, "key", MapType::KeyType(type), false);
 		auto value_id = VisitField(state, "value", MapType::ValueType(type), true);
-		return Unpack(ffi::visit_field_map(state, name_slice, key_id, value_id, nullable, nullptr, allocate_error));
+		return Unpack(ffi::visit_field_map(state, name_slice, key_id, value_id, nullable, nullptr, error_allocators));
 	}
 	default:
 		throw InternalException("Delta schema builder has no case for type %s, which FindUnsupportedType accepts",
@@ -158,7 +157,7 @@ uintptr_t DeltaSchemaBuilder::Build(void *data, ffi::KernelSchemaVisitorState *s
 		const string root_name = "root";
 		return builder.Unpack(ffi::visit_field_struct(state, KernelUtils::ToDeltaString(root_name), field_ids.data(),
 		                                              field_ids.size(), false, nullptr,
-		                                              DuckDBEngineError::AllocateError));
+		                                              DuckDBEngineError::Allocators()));
 	} catch (std::exception &e) {
 		builder.error = ErrorData(e);
 	} catch (...) {

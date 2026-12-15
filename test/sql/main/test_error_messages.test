@@ -53,8 +53,8 @@ SHOW ALL TABLES;
 # -----------------------------------------------------------------------------
 # Kernel error codes added in v0.30 print their name
 #
-# The name table is positional; a code past its end would print as EnumOutOfRange. TableAlreadyExistsAtPath
-# is the last code kernel v0.30.1 defines, so it pins the whole table.
+# A code missing from the name table would print as EnumOutOfRange; the table is a switch over every code, so a
+# kernel bump that adds one fails the build. This checks one of the later codes end to end.
 
 statement ok
 ATTACH '{TEMP_DIR}/error_names_existing_table' AS existing (TYPE delta);
@@ -66,3 +66,19 @@ statement error
 CREATE TABLE existing.existing (i INTEGER);
 ----
 DeltaKernel TableAlreadyExistsAtPath (54): Table already exists at path
+
+# -----------------------------------------------------------------------------
+# Delta errors (kernel v0.31+) print their condition, SQLSTATE and causes
+#
+# A directory that exists but holds no Delta log: kernel reports the Delta condition, not a kernel code.
+
+statement error
+FROM delta_scan('data/inlined');
+----
+IO Error: DeltaKernel DELTA_PATH_DOES_NOT_EXIST (SQLSTATE 42K03): file://
+
+statement error
+FROM delta_scan('data/inlined');
+----
+data/inlined/ doesn't exist, or is not a Delta table.
+Caused by: No table version found.

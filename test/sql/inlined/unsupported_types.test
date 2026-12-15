@@ -35,3 +35,31 @@ statement error
 SELECT * FROM delta_scan('data/inlined/unsupported_types/user_defined');
 ----
 Unsupported Delta table type: 'udt'
+
+# -----------------------------------------------------------------------------
+# File columns
+#
+# Kernel v0.31 reads the `file` type (table feature fileType-preview) and hands a file column to DuckDB as a plain
+# struct, without the checks a file value needs. DuckDB refuses the table by its feature, for reads and writes.
+#
+
+statement error
+SELECT * FROM delta_scan('data/inlined/unsupported_types/file');
+----
+Not implemented Error: Table at 'data/inlined/unsupported_types/file/' uses the Delta table feature 'fileType-preview', which DuckDB does not support
+
+statement ok
+ATTACH 'data/inlined/unsupported_types/file' AS file_table (TYPE delta);
+
+statement error
+SELECT * FROM file_table;
+----
+uses the Delta table feature 'fileType-preview'
+
+statement error
+INSERT INTO file_table VALUES (1, NULL);
+----
+uses the Delta table feature 'fileType-preview'
+
+statement ok
+DETACH file_table;

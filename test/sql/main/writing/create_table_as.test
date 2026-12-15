@@ -237,7 +237,8 @@ SELECT count(*) FROM glob('{TEMP_DIR}/ctas_unstorable_fresh/**');
 ----
 0
 
-# Delta has no collations: the table would compare case-sensitively, so CTAS refuses a collated column, at any depth
+# duckdb-delta writes no Delta collation annotation: the table would compare case-sensitively,
+# so CTAS refuses a collated column, at any depth
 statement error
 CREATE TABLE unstorable_fresh.unstorable_fresh AS SELECT 1 AS i, 'x' COLLATE nocase AS s;
 ----
@@ -582,7 +583,7 @@ ATTACH '{TEMP_DIR}/ctas_props' AS props (TYPE delta);
 statement error
 CREATE TABLE props.props WITH ('Delta.AppendOnly' = 'true') AS SELECT 1 AS i;
 ----
-'Delta.AppendOnly' is spelled 'delta.appendOnly'
+'Delta.AppendOnly' must be spelled 'delta.appendOnly'
 
 statement ok
 CREATE TABLE props.props WITH ('delta.appendOnly' = 'true', 'owner' = 'me') AS SELECT 1 AS i;

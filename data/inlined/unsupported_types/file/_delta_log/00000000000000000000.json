@@ -1,0 +1,3 @@
+{"commitInfo":{"timestamp":1765800000000,"operation":"CREATE TABLE","operationParameters":{},"engineInfo":"hand-written"}}
+{"protocol":{"minReaderVersion":3,"minWriterVersion":7,"readerFeatures":["fileType-preview"],"writerFeatures":["fileType-preview"]}}
+{"metaData":{"id":"8f3d5c1e-2a4b-4c6d-9e8f-0a1b2c3d4e5f","format":{"provider":"parquet","options":{}},"schemaString":"{\"type\":\"struct\",\"fields\":[{\"name\":\"id\",\"type\":\"integer\",\"nullable\":true,\"metadata\":{}},{\"name\":\"f\",\"type\":\"file\",\"nullable\":true,\"metadata\":{}}]}","partitionColumns":[],"configuration":{},"createdTime":1765800000000}}

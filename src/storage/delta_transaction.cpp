@@ -281,7 +281,7 @@ KernelEngineData CreateAddFilesEngineData(ClientContext &context, const string &
 
 	ffi::ExclusiveEngineData *engine_data;
 	auto res = KernelUtils::TryUnpackResult(
-	    ffi::get_engine_data(write_metadata_ffi.array, &write_metadata_ffi.schema, DuckDBEngineError::AllocateError),
+	    ffi::get_engine_data(write_metadata_ffi.array, &write_metadata_ffi.schema, DuckDBEngineError::Allocators()),
 	    engine_data);
 	if (res.HasError()) {
 		res.Throw();
@@ -308,7 +308,7 @@ ffi::OptionalValue<ffi::Handle<ffi::ExclusiveRustString>> DeltaTransaction::Comm
 		// A create transaction's committer (CreateCatalogCommitter with `create`): version 0 never calls back
 		auto error_str = ffi::allocate_kernel_string(
 		    KernelUtils::ToDeltaString("A Delta create-table committer has no transaction to commit through"),
-		    DuckDBEngineError::AllocateError);
+		    DuckDBEngineError::Allocators());
 		ffi::OptionalValue<ffi::Handle<ffi::ExclusiveRustString>> error_result;
 		error_result.tag = ffi::OptionalValue<ffi::Handle<ffi::ExclusiveRustString>>::Tag::Some;
 		error_result.some._0 = error_str.ok._0;
@@ -373,7 +373,7 @@ ffi::OptionalValue<ffi::Handle<ffi::ExclusiveRustString>> DeltaTransaction::Comm
 		if (result.IsNull()) {
 			// Commit conflict - return error string
 			auto error_str = ffi::allocate_kernel_string(KernelUtils::ToDeltaString("Commit conflict"),
-			                                             DuckDBEngineError::AllocateError);
+			                                             DuckDBEngineError::Allocators());
 			ffi::OptionalValue<ffi::Handle<ffi::ExclusiveRustString>> error_result;
 			error_result.tag = ffi::OptionalValue<ffi::Handle<ffi::ExclusiveRustString>>::Tag::Some;
 			error_result.some._0 = error_str.ok._0;
@@ -388,7 +388,7 @@ ffi::OptionalValue<ffi::Handle<ffi::ExclusiveRustString>> DeltaTransaction::Comm
 	} catch (std::exception &e) {
 		transaction->active_error = ErrorData(e);
 		auto error_str = ffi::allocate_kernel_string(KernelUtils::ToDeltaString(transaction->active_error.Message()),
-		                                             DuckDBEngineError::AllocateError);
+		                                             DuckDBEngineError::Allocators());
 		ffi::OptionalValue<ffi::Handle<ffi::ExclusiveRustString>> error_result;
 		error_result.tag = ffi::OptionalValue<ffi::Handle<ffi::ExclusiveRustString>>::Tag::Some;
 		error_result.some._0 = error_str.ok._0;
@@ -396,7 +396,7 @@ ffi::OptionalValue<ffi::Handle<ffi::ExclusiveRustString>> DeltaTransaction::Comm
 	} catch (...) {
 		string message = "Unknown error occurred when committing to a Unity Catalog managed commit";
 		auto error_str =
-		    ffi::allocate_kernel_string(KernelUtils::ToDeltaString(message), DuckDBEngineError::AllocateError);
+		    ffi::allocate_kernel_string(KernelUtils::ToDeltaString(message), DuckDBEngineError::Allocators());
 		ffi::OptionalValue<ffi::Handle<ffi::ExclusiveRustString>> error_result;
 		error_result.tag = ffi::OptionalValue<ffi::Handle<ffi::ExclusiveRustString>>::Tag::Some;
 		error_result.some._0 = error_str.ok._0;
@@ -501,7 +501,7 @@ ffi::Handle<ffi::MutableCommitter> DeltaTransaction::CreateCatalogCommitter(cons
 	auto res = KernelUtils::TryUnpackResult(
 	    ffi::get_uc_committer(commit_client, table_id, KernelUtils::ToDeltaString(IGNORED_UC_CATALOG),
 	                          KernelUtils::ToDeltaString(IGNORED_UC_SCHEMA),
-	                          KernelUtils::ToDeltaString(IGNORED_UC_TABLE), DuckDBEngineError::AllocateError),
+	                          KernelUtils::ToDeltaString(IGNORED_UC_TABLE), DuckDBEngineError::Allocators()),
 	    committer);
 	// The committer holds its own reference to the client
 	ffi::free_uc_commit_client(commit_client);

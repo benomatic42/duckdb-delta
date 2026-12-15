@@ -199,6 +199,7 @@ DeltaCreateTableRequest BindDeltaCreateTable(ClientContext &context, DeltaCatalo
 	// A `delta.*` key must be one Delta has, spelled exactly; any other key is the user's own property, kept as given
 	for (auto &property : request.properties) {
 		DeltaTableProperties::ThrowIfUnknownDeltaKey(property.first, "Delta CREATE TABLE");
+		DeltaTableProperties::ThrowIfUnhonoredKey(property.first, "Delta CREATE TABLE");
 	}
 	// Sorted so that two bad properties always fail in the same order; kernel orders the written configuration
 	std::sort(request.properties.begin(), request.properties.end());
@@ -289,8 +290,8 @@ static void ThrowIfMapKeyIsList(const ColumnDefinition &column, const string &st
 	}
 }
 
-//! Delta has no collations: the table would store a plain string, and comparisons on it would change, the same
-//! ground on which CREATE refuses DEFAULT. A CTAS query can carry a collation at any depth.
+//! duckdb-delta writes no Delta collation annotation: the table would store a plain string, and comparisons on it would
+//! change, the same ground on which CREATE refuses DEFAULT. A CTAS query can carry a collation at any depth.
 static void ThrowIfCollated(const ColumnDefinition &column, const string &statement) {
 	string collation;
 	TypeVisitor::Contains(column.Type(), [&](const LogicalType &type) {

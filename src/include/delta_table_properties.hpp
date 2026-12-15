@@ -14,10 +14,10 @@
 
 namespace duckdb {
 
-//! The `delta.*` table property keys duckdb-delta knows, in their canonical (case-sensitive) spelling: kernel's table
+//! The `delta.*` table property keys duckdb-delta knows, in the canonical spelling it requires: kernel's table
 //! properties, `delta.feature.<feature>` for each table feature kernel knows, and the protocol versions. The one list
 //! CREATE TABLE, CREATE TABLE AS and COPY TO check keys against. Knowing a key does not make it creatable: kernel
-//! decides which ones a create may set.
+//! decides which ones a create may set, and DuckDB refuses the codec, which its writer does not follow.
 struct DeltaTableProperties {
 	static const vector<string> &KnownKeys();
 
@@ -30,6 +30,9 @@ struct DeltaTableProperties {
 	//! Refuses a `delta.*` key that is not a known key spelled exactly, with a did-you-mean. Other keys pass: they are
 	//! properties of the user's own. `statement` names the statement in the error.
 	static void ThrowIfUnknownDeltaKey(const string &key, const string &statement);
+
+	//! Refuses the keys of UNHONORED_TABLE_PROPERTIES: kernel would record them, DuckDB's writer would not follow them
+	static void ThrowIfUnhonoredKey(const string &key, const string &statement);
 };
 
 } // namespace duckdb
