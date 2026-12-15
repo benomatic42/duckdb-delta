@@ -85,9 +85,8 @@ void CopySnapshotHint(ffi::NullableCvoid context, const ffi::FfiSnapshotHint *hi
 	}
 }
 
-//! The snapshot hint export is the one kernel call that hands out the protocol and metadata actions whole, as the
-//! log has them: the schema string as written, and an absent feature list told apart from an empty one. It reads
-//! nothing from storage.
+//! Read through the snapshot hint export: on kernel v0.30.1 it is the only call that hands out the schema string,
+//! and it tells an absent feature list from an empty one. It reads nothing from storage.
 DeltaSnapshotInfo ReadSnapshotInfo(ffi::SharedSnapshot *snapshot, ffi::SharedExternEngine *engine) {
 	DeltaSnapshotInfo info;
 	bool visited;

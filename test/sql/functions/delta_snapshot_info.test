@@ -70,7 +70,7 @@ FROM delta_snapshot_info('data/inlined/column_mapping/partitioned_name_mode');
 [columnMapping]	[columnMapping]
 
 # A writer feature the kernel does not know loses its name: the kernel reports each such feature as `unknown`.
-# This pins today's output, so that a kernel that passes the names through shows up here.
+# This pins kernel v0.30.1's output, so a kernel bump that passes the names through fails here.
 query I
 SELECT protocol.writer_features
 FROM delta_snapshot_info('data/inlined/snapshot_info/unknown_writer_features');
@@ -181,17 +181,26 @@ FROM delta_snapshot_info('data/inlined/snapshot_info/protocol_change');
 ----
 1	7	[appendOnly, invariants]	after	{delta.appendOnly=true}	2
 
-# A prepared statement reads the log again on each execution, as delta_scan does
+# A prepared statement reads the log again on each execution, as delta_scan does. delta_list_files shares the
+# bind data, so it does too.
 statement ok
 FROM copy_dir('data/inlined/simple_table/delta_lake', '{TEMP_DIR}/snapshot_info_prepared');
 
 statement ok
 PREPARE latest_version AS SELECT version FROM delta_snapshot_info('{TEMP_DIR}/snapshot_info_prepared');
 
+statement ok
+PREPARE file_count AS SELECT count(*) FROM delta_list_files('{TEMP_DIR}/snapshot_info_prepared');
+
 query I
 EXECUTE latest_version;
 ----
 0
+
+query I
+EXECUTE file_count;
+----
+1
 
 statement ok
 ATTACH '{TEMP_DIR}/snapshot_info_prepared' AS prepared_table (TYPE delta);
@@ -203,6 +212,11 @@ query I
 EXECUTE latest_version;
 ----
 1
+
+query I
+EXECUTE file_count;
+----
+2
 
 statement ok
 DETACH prepared_table;
