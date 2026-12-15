@@ -1,0 +1,162 @@
+# name: test/sql/inlined/variant/null_filters.test
+# description: IS [NOT] NULL on a nested value (VARIANT, struct, list, map) inside a struct stays in DuckDB and returns the right rows
+# group: [variant]
+
+require parquet
+
+require delta
+
+require notwindows
+
+# Kernel reports a predicate on a column that is not a primitive leaf as unknown, and the scan fails. A null test on a
+# struct field is offered to kernel only when the scan reads the whole struct (SELECT *), so the checks below select
+# whole columns.
+#
+# Table (one file per commit): id INT, v VARIANT, s STRUCT(v VARIANT), ss STRUCT(s STRUCT(v VARIANT))
+#   file 1, row 1: v, s.v, ss.s.v = 1   row 2: JSON null in each (DuckDB reads a VARIANT null as NULL)
+#   file 2, row 3: SQL NULL in each leaf   row 4: s.v NULL, the others 4
+#   file 3, row 5: s NULL, ss.s NULL
+#   file 4, row 6: ss NULL
+
+statement ok
+CREATE VIEW t AS FROM delta_scan('./data/inlined/variant/spark_null_filters/delta_lake');
+
+statement ok
+CREATE VIEW p AS FROM read_parquet('./data/inlined/variant/spark_null_filters/delta_lake/*.parquet');
+
+query IIII
+SELECT * FROM t WHERE v IS NULL ORDER BY id;
+----
+2	NULL	{'v': NULL}	{'s': {'v': NULL}}
+3	NULL	{'v': NULL}	{'s': {'v': NULL}}
+
+query IIII
+SELECT * FROM t WHERE s.v IS NULL ORDER BY id;
+----
+2	NULL	{'v': NULL}	{'s': {'v': NULL}}
+3	NULL	{'v': NULL}	{'s': {'v': NULL}}
+4	4	{'v': NULL}	{'s': {'v': 4}}
+5	5	NULL	{'s': NULL}
+
+query IIII
+SELECT * FROM t WHERE s.v IS NOT NULL ORDER BY id;
+----
+1	1	{'v': 1}	{'s': {'v': 1}}
+6	6	{'v': 6}	NULL
+
+query IIII
+SELECT * FROM t WHERE ss.s.v IS NULL ORDER BY id;
+----
+2	NULL	{'v': NULL}	{'s': {'v': NULL}}
+3	NULL	{'v': NULL}	{'s': {'v': NULL}}
+5	5	NULL	{'s': NULL}
+6	6	{'v': 6}	NULL
+
+query IIII
+SELECT * FROM t WHERE ss.s.v IS NOT NULL ORDER BY id;
+----
+1	1	{'v': 1}	{'s': {'v': 1}}
+4	4	{'v': NULL}	{'s': {'v': 4}}
+
+query IIII
+SELECT * FROM t WHERE ss.s IS NULL ORDER BY id;
+----
+5	5	NULL	{'s': NULL}
+6	6	{'v': 6}	NULL
+
+query IIII
+SELECT * FROM t WHERE ss.s IS NOT NULL AND s.v IS NULL ORDER BY id;
+----
+2	NULL	{'v': NULL}	{'s': {'v': NULL}}
+3	NULL	{'v': NULL}	{'s': {'v': NULL}}
+4	4	{'v': NULL}	{'s': {'v': 4}}
+
+# A filter on a primitive column next to them still reaches kernel and skips file 1.
+query IIII
+SELECT * FROM t WHERE s.v IS NULL AND id > 3 ORDER BY id;
+----
+4	4	{'v': NULL}	{'s': {'v': 4}}
+5	5	NULL	{'s': NULL}
+
+query II
+EXPLAIN ANALYZE SELECT * FROM t WHERE s.v IS NULL AND id > 3;
+----
+analyzed_plan	<REGEX>:.*Total Files Read: 3\b.*
+
+# Each subject matches a plain parquet read of the same files.
+foreach col v s.v ss.s.v s ss ss.s
+
+query I
+SELECT count(*) FROM (
+	(SELECT id, v::VARCHAR, s::VARCHAR, ss::VARCHAR FROM t WHERE {col} IS NULL
+	 EXCEPT ALL
+	 SELECT id, v::VARCHAR, s::VARCHAR, ss::VARCHAR FROM p WHERE {col} IS NULL)
+	UNION ALL
+	(SELECT id, v::VARCHAR, s::VARCHAR, ss::VARCHAR FROM p WHERE {col} IS NULL
+	 EXCEPT ALL
+	 SELECT id, v::VARCHAR, s::VARCHAR, ss::VARCHAR FROM t WHERE {col} IS NULL)
+);
+----
+0
+
+query I
+SELECT count(*) FROM (
+	(SELECT id, v::VARCHAR, s::VARCHAR, ss::VARCHAR FROM t WHERE {col} IS NOT NULL
+	 EXCEPT ALL
+	 SELECT id, v::VARCHAR, s::VARCHAR, ss::VARCHAR FROM p WHERE {col} IS NOT NULL)
+	UNION ALL
+	(SELECT id, v::VARCHAR, s::VARCHAR, ss::VARCHAR FROM p WHERE {col} IS NOT NULL
+	 EXCEPT ALL
+	 SELECT id, v::VARCHAR, s::VARCHAR, ss::VARCHAR FROM t WHERE {col} IS NOT NULL)
+);
+----
+0
+
+endloop
+
+# -----------------------------------------------------------------------------
+# List, map and struct fields of a struct, in a table DuckDB writes (one file per INSERT)
+#
+
+statement ok
+ATTACH '{TEMP_DIR}/null_filters_nested' AS nested (TYPE delta);
+
+statement ok
+CREATE TABLE nested.nested (id INTEGER, s STRUCT(x INTEGER, l INTEGER[], m MAP(VARCHAR, INTEGER), ss STRUCT(y INTEGER)));
+
+statement ok
+INSERT INTO nested.nested VALUES (1, {'x': 1, 'l': [1], 'm': MAP {'a': 1}, 'ss': {'y': 1}});
+
+statement ok
+INSERT INTO nested.nested VALUES (2, {'x': NULL, 'l': NULL, 'm': NULL, 'ss': NULL});
+
+statement ok
+INSERT INTO nested.nested VALUES (3, NULL);
+
+query II
+SELECT * FROM nested.nested WHERE s.l IS NULL ORDER BY id;
+----
+2	{'x': NULL, 'l': NULL, 'm': NULL, 'ss': NULL}
+3	NULL
+
+query II
+SELECT * FROM nested.nested WHERE s.m IS NOT NULL ORDER BY id;
+----
+1	{'x': 1, 'l': [1], 'm': {a=1}, 'ss': {'y': 1}}
+
+query II
+SELECT * FROM nested.nested WHERE s.ss IS NULL ORDER BY id;
+----
+2	{'x': NULL, 'l': NULL, 'm': NULL, 'ss': NULL}
+3	NULL
+
+query II
+SELECT * FROM nested.nested WHERE s.ss = {'y': 1} ORDER BY id;
+----
+1	{'x': 1, 'l': [1], 'm': {a=1}, 'ss': {'y': 1}}
+
+# The primitive field next to a list field still skips the file where s.x is not NULL.
+query II
+EXPLAIN ANALYZE SELECT * FROM nested.nested WHERE s.x IS NULL AND s.l IS NULL;
+----
+analyzed_plan	<REGEX>:.*Total Files Read: 2\b.*

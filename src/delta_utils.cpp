@@ -1302,7 +1302,6 @@ PredicateVisitor::PredicateVisitor(const vector<DeltaMultiFileColumnDefinition> 
 		for (auto &entry : *filters) {
 			auto &column = columns[entry.first];
 			column_filters[column.name.GetIdentifierName()] = entry.second.get();
-			column_types[column.name.GetIdentifierName()] = column.type;
 		}
 	}
 }
@@ -1513,6 +1512,19 @@ static bool ResolveFilterColumnPath(const Expression &expr, const string &base, 
 	}
 }
 
+// Resolves a filter subject to the kernel column path, and refuses a subject whose own type is not a primitive:
+// kernel resolves predicate columns only down to primitive leaves and reports any other column - a struct, a
+// list, a map, or a VARIANT (physically a struct in DuckDB) - as unknown (delta-io/delta-kernel-rs#3442), which
+// fails the whole scan. Such a filter stays in DuckDB. Keep a VARIANT out even once kernel resolves it: DuckDB
+// reads a VARIANT null as NULL, while Delta's null counts count only SQL NULLs, so skipping files on them would
+// drop rows.
+static bool ResolveFilterSubjectPath(const Expression &expr, const string &base, vector<string> &result) {
+	if (expr.GetReturnType().IsNested()) {
+		return false;
+	}
+	return ResolveFilterColumnPath(expr, base, result);
+}
+
 uintptr_t PredicateVisitor::VisitIsNull(const vector<string> &col_path, ffi::KernelExpressionVisitorState *state) {
 	auto maybe_inner = VisitColumnPath(col_path, state);
 	uintptr_t inner;
@@ -1531,12 +1543,6 @@ uintptr_t PredicateVisitor::VisitIsNotNull(const vector<string> &col_path, ffi::
 
 uintptr_t PredicateVisitor::VisitFilterExpression(const string &col_name, const Expression &expr,
                                                   ffi::KernelExpressionVisitorState *state) {
-	// A filter subject that is a bare reference to a nested (struct/list/map) column can't be expressed to the kernel:
-	// the same predicate also arrives in struct_extract form (which resolves to the full leaf path, e.g. i.a.b), so
-	// the bare form (resolving only to the top-level column) is skipped.
-	auto type_entry = column_types.find(col_name);
-	bool base_is_nested = type_entry != column_types.end() && type_entry->second.IsNested();
-
 	if (BoundComparisonExpression::IsComparison(expr)) {
 		auto &comparison = expr.Cast<BoundFunctionExpression>();
 		auto comparison_type = comparison.GetExpressionType();
@@ -1544,12 +1550,12 @@ uintptr_t PredicateVisitor::VisitFilterExpression(const string &col_name, const 
 		auto &right = BoundComparisonExpression::Right(comparison);
 		vector<string> path;
 		if (left.GetExpressionClass() == ExpressionClass::BOUND_CONSTANT &&
-		    ResolveFilterColumnPath(right, col_name, path) && !(path.size() == 1 && base_is_nested)) {
+		    ResolveFilterSubjectPath(right, col_name, path)) {
 			return VisitConstantFilter(path, FlipComparisonExpression(comparison_type),
 			                           left.Cast<BoundConstantExpression>().GetValue(), state);
 		}
 		if (right.GetExpressionClass() == ExpressionClass::BOUND_CONSTANT &&
-		    ResolveFilterColumnPath(left, col_name, path) && !(path.size() == 1 && base_is_nested)) {
+		    ResolveFilterSubjectPath(left, col_name, path)) {
 			return VisitConstantFilter(path, comparison_type, right.Cast<BoundConstantExpression>().GetValue(), state);
 		}
 		return ~0;
@@ -1575,8 +1581,7 @@ uintptr_t PredicateVisitor::VisitFilterExpression(const string &col_name, const 
 	case ExpressionClass::BOUND_OPERATOR: {
 		auto &op = expr.Cast<BoundOperatorExpression>();
 		vector<string> path;
-		if (op.GetChildren().size() != 1 || !ResolveFilterColumnPath(*op.GetChildren()[0], col_name, path) ||
-		    (path.size() == 1 && base_is_nested)) {
+		if (op.GetChildren().size() != 1 || !ResolveFilterSubjectPath(*op.GetChildren()[0], col_name, path)) {
 			return ~0;
 		}
 		if (op.GetExpressionType() == ExpressionType::OPERATOR_IS_NULL) {

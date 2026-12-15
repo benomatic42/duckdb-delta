@@ -282,6 +282,31 @@ def shredded_multi_commit(spark, path):
     multi_commit(spark, path, False, {SHRED_WRITE: "true", SHRED_FORCE: "a int, b string"}, SHREDDING)
 
 
+def null_filters(spark, path):
+    # A VARIANT at the top level, in a struct and in a struct of a struct, for IS [NOT] NULL filters. One file per
+    # commit: the first holds no SQL NULL at any depth, so its null counts are 0, but row 2 holds a JSON null, which
+    # DuckDB reads as NULL: a skip on null counts would drop it. The others hold a SQL NULL in a leaf (rows 3, 4) or in
+    # a struct (rows 5, 6).
+    set_confs(spark, {SHRED_WRITE: "false"})
+    create(spark, path, "id INT, v VARIANT, s STRUCT<v: VARIANT>, ss STRUCT<s: STRUCT<v: VARIANT>>", {})
+    commits = [
+        [(1, "'1'", "'1'", "'1'"), (2, "'null'", "'null'", "'null'")],
+        [(3, "NULL", "NULL", "NULL"), (4, "'4'", "NULL", "'4'")],
+    ]
+    for rows in commits:
+        values = ", ".join(f"({i}, {v}, {s}, {ss})" for i, v, s, ss in rows)
+        spark.sql(f"""INSERT INTO delta.`{path}` SELECT /*+ COALESCE(1) */ id, parse_json(v),
+            named_struct('v', parse_json(s)), named_struct('s', named_struct('v', parse_json(ss)))
+            FROM VALUES {values} AS t(id, v, s, ss)""")
+    # Rows 5 and 6: a NULL struct, at each depth.
+    spark.sql(f"""INSERT INTO delta.`{path}` SELECT /*+ COALESCE(1) */ 5, parse_json('5'), NULL,
+        named_struct('s', CAST(NULL AS STRUCT<v: VARIANT>))""")
+    spark.sql(
+        f"""INSERT INTO delta.`{path}` SELECT /*+ COALESCE(1) */ 6, parse_json('6'), named_struct('v', parse_json('6')),
+        CAST(NULL AS STRUCT<s: STRUCT<v: VARIANT>>)"""
+    )
+
+
 TABLES = {
     "spark_unshredded": unshredded,
     "spark_shredded_object": shredded_object,
@@ -295,6 +320,7 @@ TABLES = {
     "spark_shredded_unannotated": shredded_unannotated,
     "spark_unshredded_multi_commit": unshredded_multi_commit,
     "spark_shredded_multi_commit": shredded_multi_commit,
+    "spark_null_filters": null_filters,
 }
 
 
