@@ -1,0 +1,263 @@
+# name: test/sql/functions/delta_snapshot_info.test
+# description: delta_snapshot_info returns the version, protocol and metadata of a snapshot
+# group: [functions]
+
+require parquet
+
+require delta
+
+require json
+
+# -----------------------------------------------------------------------------
+# Shape
+#
+
+query II
+SELECT column_name, column_type FROM (DESCRIBE FROM delta_snapshot_info('data/inlined/simple_table/delta_lake'));
+----
+version	UBIGINT
+protocol	STRUCT(min_reader_version INTEGER, min_writer_version INTEGER, reader_features VARCHAR[], writer_features VARCHAR[])
+metadata	STRUCT(id VARCHAR, "name" VARCHAR, description VARCHAR, format_provider VARCHAR, format_options MAP(VARCHAR, VARCHAR), schema_string VARCHAR, partition_columns VARCHAR[], "configuration" MAP(VARCHAR, VARCHAR), created_time TIMESTAMP WITH TIME ZONE)
+
+# One row, however many versions the table has
+query I
+SELECT count(*) FROM delta_snapshot_info('data/inlined/issue_303_partitioned/delta_lake');
+----
+1
+
+# -----------------------------------------------------------------------------
+# Protocol
+#
+
+# Reader 1 / writer 2: legacy versioning, so neither feature list exists
+query IIII
+SELECT protocol.min_reader_version, protocol.min_writer_version, protocol.reader_features, protocol.writer_features
+FROM delta_snapshot_info('data/inlined/simple_table/delta_lake');
+----
+1	2	NULL	NULL
+
+# Reader 2 / writer 7: writer features only
+query IIII
+SELECT protocol.min_reader_version, protocol.min_writer_version, protocol.reader_features, list_sort(protocol.writer_features)
+FROM delta_snapshot_info('data/inlined/column_mapping/spark_nested_id_mode');
+----
+2	7	NULL	[appendOnly, columnMapping, invariants]
+
+# Reader 1 / writer 7: writer features only
+query IIII
+SELECT protocol.min_reader_version, protocol.min_writer_version, protocol.reader_features, protocol.writer_features
+FROM delta_snapshot_info('data/inlined/snapshot_info/protocol_change');
+----
+1	7	NULL	[appendOnly, invariants]
+
+# Reader 3 / writer 7: both lists, and an empty reader list stays empty rather than NULL
+query IIII
+SELECT protocol.min_reader_version, protocol.min_writer_version, protocol.reader_features, protocol.writer_features
+FROM delta_snapshot_info('data/inlined/ict_timetravel/delta_lake');
+----
+3	7	[]	[inCommitTimestamp]
+
+query II
+SELECT protocol.reader_features, protocol.writer_features
+FROM delta_snapshot_info('data/inlined/timestamp_partition/delta_rs');
+----
+[timestampNtz]	[timestampNtz]
+
+query II
+SELECT protocol.reader_features, protocol.writer_features
+FROM delta_snapshot_info('data/inlined/column_mapping/partitioned_name_mode');
+----
+[columnMapping]	[columnMapping]
+
+# A writer feature the kernel does not know loses its name: the kernel reports each such feature as `unknown`.
+# This pins today's output, so that a kernel that passes the names through shows up here.
+query I
+SELECT protocol.writer_features
+FROM delta_snapshot_info('data/inlined/snapshot_info/unknown_writer_features');
+----
+[appendOnly, unknown, unknown]
+
+# -----------------------------------------------------------------------------
+# Metadata
+#
+
+query IIIIIIII
+SELECT metadata.id, metadata.name, metadata.description, metadata.format_provider, metadata.format_options,
+       metadata.partition_columns, metadata.configuration, epoch_ms(metadata.created_time)
+FROM delta_snapshot_info('data/inlined/simple_table/delta_lake');
+----
+00000000-0000-0000-0000-000000000001	NULL	NULL	parquet	{}	[]	{}	1700000000000
+
+# The schema string as the log has it
+query I
+SELECT metadata.schema_string
+FROM delta_snapshot_info('data/inlined/simple_table/delta_lake');
+----
+{"type":"struct","fields":[{"name":"i","type":"long","nullable":true,"metadata":{}}]}
+
+# Name, description and format options are set; createdTime is absent, so created_time is NULL. The maps
+# come back sorted by key, whatever order the log has them in.
+query IIIIII
+SELECT metadata.name, metadata.description, metadata.format_options, metadata.configuration,
+       metadata.created_time IS NULL, metadata.partition_columns
+FROM delta_snapshot_info('data/inlined/snapshot_info/named_no_created_time');
+----
+orders	Orders, one row per order	{alpha=a, zeta=z}	{custom.owner=sales, delta.appendOnly=false}	true	[]
+
+# A createdTime past the TIMESTAMPTZ range reads as NULL rather than failing the whole row
+query II
+SELECT metadata.created_time, metadata.id
+FROM delta_snapshot_info('data/inlined/snapshot_info/created_time_out_of_range');
+----
+NULL	00000000-0000-0000-0000-0000000000d4
+
+# Partition columns are the logical names, also under column mapping
+query II
+SELECT metadata.partition_columns, metadata.configuration['delta.columnMapping.mode']
+FROM delta_snapshot_info('data/inlined/column_mapping/partitioned_name_mode');
+----
+[p]	name
+
+query I
+SELECT metadata.partition_columns
+FROM delta_snapshot_info('data/inlined/column_mapping/partitioned_two_columns_name_mode');
+----
+[p1, p2]
+
+# Read from a checkpoint
+query III
+SELECT version, protocol.reader_features, metadata.configuration
+FROM delta_snapshot_info('data/inlined/unshredded-variant');
+----
+2	[variantType-preview]	{delta.checkpointInterval=2}
+
+# -----------------------------------------------------------------------------
+# Time travel
+#
+
+# The fixture's in-commit timestamps put its commits at 2023-11-14 22:13:20, 22:14:20 and 22:15:20 UTC
+query I
+SELECT version FROM delta_snapshot_info('data/inlined/ict_timetravel/delta_lake');
+----
+2
+
+query I
+SELECT version FROM delta_snapshot_info('data/inlined/ict_timetravel/delta_lake', version := 0);
+----
+0
+
+query I
+SELECT version FROM delta_snapshot_info('data/inlined/ict_timetravel/delta_lake', version => 1);
+----
+1
+
+query I
+SELECT version FROM delta_snapshot_info('data/inlined/ict_timetravel/delta_lake', timestamp := TIMESTAMPTZ '2023-11-14 22:14:20+00');
+----
+1
+
+query I
+SELECT version FROM delta_snapshot_info('data/inlined/ict_timetravel/delta_lake', timestamp := TIMESTAMPTZ '2023-11-14 22:15:19.999+00');
+----
+1
+
+query I
+SELECT version FROM delta_snapshot_info('data/inlined/ict_timetravel/delta_lake', timestamp := now());
+----
+2
+
+# A pinned version reads that version's protocol and metadata, not the latest one's
+query IIIIII
+SELECT version, protocol.min_writer_version, protocol.writer_features, metadata.name, metadata.configuration,
+       json_array_length(metadata.schema_string, '$.fields')
+FROM delta_snapshot_info('data/inlined/snapshot_info/protocol_change', version := 0);
+----
+0	2	NULL	before	{}	1
+
+query IIIIII
+SELECT version, protocol.min_writer_version, protocol.writer_features, metadata.name, metadata.configuration,
+       json_array_length(metadata.schema_string, '$.fields')
+FROM delta_snapshot_info('data/inlined/snapshot_info/protocol_change');
+----
+1	7	[appendOnly, invariants]	after	{delta.appendOnly=true}	2
+
+# A prepared statement reads the log again on each execution, as delta_scan does
+statement ok
+FROM copy_dir('data/inlined/simple_table/delta_lake', '{TEMP_DIR}/snapshot_info_prepared');
+
+statement ok
+PREPARE latest_version AS SELECT version FROM delta_snapshot_info('{TEMP_DIR}/snapshot_info_prepared');
+
+query I
+EXECUTE latest_version;
+----
+0
+
+statement ok
+ATTACH '{TEMP_DIR}/snapshot_info_prepared' AS prepared_table (TYPE delta);
+
+statement ok
+INSERT INTO prepared_table VALUES (100);
+
+query I
+EXECUTE latest_version;
+----
+1
+
+statement ok
+DETACH prepared_table;
+
+# -----------------------------------------------------------------------------
+# Errors. Those of loading the snapshot are delta_scan's; NULL arguments are refused up front.
+#
+
+statement error
+FROM delta_snapshot_info('data/inlined/ict_timetravel/delta_lake', version := 1, timestamp := now());
+----
+Invalid Input Error: delta_snapshot_info: 'version' and 'timestamp' are mutually exclusive
+
+statement error
+FROM delta_snapshot_info('data/inlined/ict_timetravel/delta_lake', version := 9);
+----
+MissingVersionError
+
+statement error
+FROM delta_scan('data/inlined/ict_timetravel/delta_lake', version := 9);
+----
+MissingVersionError
+
+statement error
+FROM delta_snapshot_info('data/inlined/ict_timetravel/delta_lake', timestamp := TIMESTAMPTZ '2000-01-01 00:00:00+00');
+----
+no version exists at or before this timestamp
+
+statement error
+FROM delta_snapshot_info('data/inlined/ict_timetravel/delta_lake', timestamp := TIMESTAMPTZ '2999-01-01 00:00:00+00');
+----
+Delta time travel does not accept future timestamp
+
+statement error
+FROM delta_snapshot_info('data/inlined/does_not_exist');
+----
+InvalidTableLocationError
+
+statement error
+FROM delta_snapshot_info('data/inlined/ict_timetravel/delta_lake', version := NULL);
+----
+Invalid Input Error: delta_snapshot_info: 'version' cannot be NULL
+
+statement error
+FROM delta_snapshot_info('data/inlined/ict_timetravel/delta_lake', timestamp := NULL);
+----
+Invalid Input Error: delta_snapshot_info: 'timestamp' cannot be NULL
+
+statement error
+FROM delta_snapshot_info(NULL);
+----
+Invalid Input Error: delta_snapshot_info: the path cannot be NULL
+
+# A catalog-managed table is refused from storage, as by delta_scan
+statement error
+FROM delta_snapshot_info('data/inlined/catalog_managed/delta_lake');
+----
+is a catalog-managed Delta table

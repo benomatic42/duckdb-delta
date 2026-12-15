@@ -1,0 +1,3 @@
+{"commitInfo":{"timestamp":1700000060000,"operation":"SET TBLPROPERTIES","operationParameters":{},"isolationLevel":"Serializable","isBlindAppend":true}}
+{"metaData":{"id":"00000000-0000-0000-0000-0000000000d2","name":"after","format":{"provider":"parquet","options":{}},"schemaString":"{\"type\":\"struct\",\"fields\":[{\"name\":\"id\",\"type\":\"long\",\"nullable\":true,\"metadata\":{}},{\"name\":\"note\",\"type\":\"string\",\"nullable\":true,\"metadata\":{}}]}","partitionColumns":[],"configuration":{"delta.appendOnly":"true"},"createdTime":1700000000000}}
+{"protocol":{"minReaderVersion":1,"minWriterVersion":7,"writerFeatures":["appendOnly","invariants"]}}

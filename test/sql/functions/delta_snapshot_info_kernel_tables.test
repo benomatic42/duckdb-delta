@@ -1,0 +1,38 @@
+# name: test/sql/functions/delta_snapshot_info_kernel_tables.test
+# description: delta_snapshot_info on delta-kernel-rs test tables: deletion vectors, timestampNtz, partitions
+# group: [functions]
+
+require parquet
+
+require delta
+
+require-env DELTA_KERNEL_TESTS_PATH
+
+# Reader 3 / writer 7 with deletion vectors
+query IIIIII
+SELECT version, protocol.min_reader_version, protocol.min_writer_version, protocol.reader_features,
+       protocol.writer_features, metadata.configuration
+FROM delta_snapshot_info('{DELTA_KERNEL_TESTS_PATH}/table-with-dv-small/');
+----
+1	3	7	[deletionVectors]	[deletionVectors]	{delta.columnMapping.mode=none, delta.enableDeletionVectors=true}
+
+query II
+SELECT version, epoch_ms(metadata.created_time)
+FROM delta_snapshot_info('{DELTA_KERNEL_TESTS_PATH}/table-with-dv-small/', version := 0);
+----
+0	1677811175819
+
+# timestampNtz, partitioned by a timestamp_ntz column
+query III
+SELECT protocol.reader_features, protocol.writer_features, metadata.partition_columns
+FROM delta_snapshot_info('{DELTA_KERNEL_TESTS_PATH}/data-reader-timestamp_ntz/');
+----
+[timestampNtz]	[timestampNtz]	[tsNtzPartition]
+
+# Reader 1 / writer 2, partitioned
+query IIII
+SELECT protocol.reader_features IS NULL, protocol.writer_features IS NULL, metadata.partition_columns,
+       metadata.format_provider
+FROM delta_snapshot_info('{DELTA_KERNEL_TESTS_PATH}/basic_partitioned/');
+----
+true	true	[letter]	parquet

@@ -59,6 +59,38 @@ the attachment rather than a pin, so a per-query `AT` clause overrides it.
 A timestamp later than now is refused: it would name whichever commit happens to be last at the moment
 of the read. `now()` itself is allowed, and reads the newest commit.
 
+## Snapshot info
+
+`delta_snapshot_info` returns one row with the version of a table's snapshot, and that version's protocol
+and metadata, without reading any data files. It takes the same `version` and `timestamp` as
+`delta_scan`, and without them reads the latest version:
+
+```SQL
+FROM delta_snapshot_info('file:///some/path');
+FROM delta_snapshot_info('file:///some/path', version => 3);
+FROM delta_snapshot_info('file:///some/path', timestamp => TIMESTAMPTZ '2026-01-01 12:00:00+00');
+
+SELECT version, protocol.writer_features, metadata.configuration['delta.enableDeletionVectors']
+FROM delta_snapshot_info('file:///some/path');
+```
+
+| column | type |
+| --- | --- |
+| `version` | `UBIGINT` |
+| `protocol` | `STRUCT(min_reader_version INTEGER, min_writer_version INTEGER, reader_features VARCHAR[], writer_features VARCHAR[])` |
+| `metadata` | `STRUCT(id VARCHAR, name VARCHAR, description VARCHAR, format_provider VARCHAR, format_options MAP(VARCHAR, VARCHAR), schema_string VARCHAR, partition_columns VARCHAR[], configuration MAP(VARCHAR, VARCHAR), created_time TIMESTAMPTZ)` |
+
+- The feature lists are the protocol's own: `reader_features` is NULL below reader version 3 and
+  `writer_features` below writer version 7, where features follow from the version number instead.
+  Feature names are spelled as delta-kernel-rs spells them, and a writer feature it does not know shows as
+  `unknown`.
+- `schema_string` is the table schema as JSON, as the log has it. `partition_columns` holds the logical
+  column names, and `configuration` the table properties.
+- `created_time` is the metadata's creation time, which writers usually carry over from the table's
+  creation. It is not when this version was committed.
+- The function takes a path only. A catalog-managed table, such as a Unity Catalog managed table, is
+  refused, as `delta_scan` refuses it.
+
 ## Cloud Storage authentication
 
 Note that using DuckDB [Secrets](https://duckdb.org/docs/configuration/secrets_manager.html) for Cloud authentication is supported.

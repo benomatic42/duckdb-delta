@@ -28,8 +28,18 @@ public:
 	DeltaDomainMetadataFunction();
 };
 
+class DeltaSnapshotInfoFunction : public DeltaBaseMetadataFunction {
+public:
+	DeltaSnapshotInfoFunction();
+};
+
 struct MetadataBindData : public TableFunctionData {
 	MetadataBindData() {
+	}
+
+	//! The rows are read from the table's log at bind; a cached plan would keep returning them after new commits
+	bool SupportStatementCache() const override {
+		return false;
 	}
 
 	vector<vector<Value>> rows;
@@ -47,6 +57,7 @@ private:
 	static TableFunctionSet GetDeltaScanFunction(ExtensionLoader &loader);
 	static TableFunctionSet GetDeltaFileListFunction(ExtensionLoader &loader);
 	static TableFunctionSet GetDeltaDomainMetadataFunction(ExtensionLoader &loader);
+	static TableFunctionSet GetDeltaSnapshotInfoFunction(ExtensionLoader &loader);
 
 	//! Scalar Functions
 	static ScalarFunctionSet GetExpressionFunction(ExtensionLoader &loader);
