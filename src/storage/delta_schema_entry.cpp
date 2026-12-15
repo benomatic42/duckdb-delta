@@ -55,8 +55,7 @@ static string CanonicalTablePath(const string &path) {
 //! here. An option then accepts anything that evaluates to a constant, not only a literal.
 static Value ParseCreateTableOption(ClientContext &context, TableFunctionBinder &binder,
                                     const ParsedExpression &expression, const string &name, const LogicalType &type) {
-	auto copy = expression.Copy();
-	auto bound = binder.Bind(copy);
+	auto bound = binder.Bind(expression);
 	auto value = ExpressionExecutor::EvaluateScalar(context, *bound, true);
 	if (value.IsNull()) {
 		throw BinderException("NULL is not a valid value for Delta CREATE TABLE option '%s'", name);
@@ -327,8 +326,12 @@ optional_ptr<CatalogEntry> DeltaSchemaEntry::CreateTable(CatalogTransaction tran
 	}
 
 	ffi::ExclusiveCommittedTransaction *committed;
-	auto commit_res =
-	    KernelUtils::TryUnpackResult(ffi::create_table_commit(create_transaction, engine.get()), committed);
+	ErrorData commit_res;
+	{
+		CommitContextScope commit_scope(GetDeltaTransaction(transaction), context);
+		commit_res =
+		    KernelUtils::TryUnpackResult(ffi::create_table_commit(create_transaction, engine.get()), committed);
+	}
 	if (commit_res.HasError()) {
 		commit_res.Throw();
 	}
@@ -398,11 +401,6 @@ optional_ptr<CatalogEntry> DeltaSchemaEntry::CreateCopyFunction(CatalogTransacti
 optional_ptr<CatalogEntry> DeltaSchemaEntry::CreatePragmaFunction(CatalogTransaction transaction,
                                                                   CreatePragmaFunctionInfo &info) {
 	throw BinderException("Delta databases do not support creating pragma functions");
-}
-
-optional_ptr<CatalogEntry> DeltaSchemaEntry::CreateCollation(CatalogTransaction transaction,
-                                                             CreateCollationInfo &info) {
-	throw BinderException("Delta databases do not support creating collations");
 }
 
 void DeltaSchemaEntry::Alter(CatalogTransaction transaction, AlterInfo &info) {

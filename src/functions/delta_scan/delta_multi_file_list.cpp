@@ -3,6 +3,7 @@
 #include "functions/delta_scan/delta_multi_file_reader.hpp"
 #include "storage/delta_catalog.hpp"
 
+#include "duckdb/common/file_system.hpp"
 #include "duckdb/common/local_file_system.hpp"
 #include "duckdb/main/config.hpp"
 #include "duckdb/common/operator/cast_operators.hpp"
@@ -201,7 +202,7 @@ static ffi::EngineBuilder *CreateBuilder(ClientContext &context, const string &p
 	}
 	const auto &kv_secret = dynamic_cast<const KeyValueSecret &>(*secret_match.secret_entry->secret);
 
-	KeyValueSecretReader secret_reader(kv_secret, *context.client_data->file_opener);
+	KeyValueSecretReader secret_reader(kv_secret, context.GetContext());
 
 	// Here you would need to add the logic for setting the builder options for Azure
 	// This is just a placeholder and will need to be replaced with the actual logic
@@ -594,7 +595,8 @@ DeltaMultiFileList::DeltaMultiFileList(ClientContext &context_p, const string &p
     : SimpleMultiFileList({ToDeltaPath(path_p)}), version(version_p) {
 	// delta-kernel resolves the table location using its own file and HTTP I/O, outside of the file systems of DuckDB,
 	// so check the file access settings here before that happens
-	if (!DBConfig::GetConfig(context_p).CanAccessFile(ToDuckDBPath(path_p), FileType::FILE_TYPE_DIR)) {
+	auto &config = DBConfig::GetConfig(context_p);
+	if (!config.CanAccessFile(context_p.GetContext(), ToDuckDBPath(path_p), FileType::FILE_TYPE_DIR)) {
 		throw PermissionException("Cannot access \"%s\" - file system operations are disabled by configuration",
 		                          path_p);
 	}
@@ -621,7 +623,7 @@ string DeltaMultiFileList::ToDeltaPath(const string &raw_path) {
 	string path;
 	if (StringUtil::StartsWith(raw_path, "./")) {
 		LocalFileSystem fs;
-		path = fs.JoinPath(fs.GetWorkingDirectory(), raw_path.substr(2));
+		path = fs.JoinPath(FileSystem::GetWorkingDirectory(), raw_path.substr(2));
 		path = "file://" + path;
 	} else {
 		path = raw_path;
@@ -1051,7 +1053,7 @@ unique_ptr<DeltaMultiFileList> DeltaMultiFileList::PushdownInternal(ClientContex
 	}
 
 	// Add new filters
-	for (auto &entry : new_filters) {
+	for (auto &entry : new_filters.ColumnFilters()) {
 		auto &column_index = column_indexes[entry.GetIndex()];
 		// A filter on an extracted field names only the top-level column, and would replace the field-path form
 		// of the same filter that an earlier pass already pushed
@@ -1110,7 +1112,9 @@ unique_ptr<MultiFileList> DeltaMultiFileList::ComplexFilterPushdown(ClientContex
 	}
 
 	vector<FilterPushdownResult> pushdown_results;
-	auto filter_set = combiner.GenerateTableScanFilters(info.column_indexes, pushdown_results);
+	TableFilterSet filter_set;
+	combiner.GenerateTableScanFilters(filter_set, info.column_indexes, pushdown_results);
+	filter_set.Finalize();
 	if (!filter_set.HasFilters()) {
 		return nullptr;
 	}
@@ -1242,7 +1246,7 @@ DeltaMultiFileList::DynamicFilterPushdown(MultiFileDynamicPushdownInfo &dynamic_
 	}
 
 	TableFilterSet filters_copy;
-	for (auto &entry : filters) {
+	for (auto &entry : filters.ColumnFilters()) {
 		auto proj_id = entry.GetIndex();
 		auto &filter =
 		    ExpressionFilter::GetExpressionFilter(entry.Filter(), "DeltaMultiFileList::DynamicFilterPushdown");
