@@ -591,15 +591,20 @@ static void AddWrittenFiles(DeltaInsertGlobalState &global_state, DataChunk &chu
 
 				DeltaPartition file_partition_info;
 				file_partition_info.partition_column = StringValue::Get(struct_children[0]);
-				// The kernel reads a null map value as a null partition and "" as the empty string. The
-				// protocol's "an empty string for any type translates to a null partition value" cannot
-				// hold for STRING columns, where "" is itself a legal value.
+				// A null map value is a null partition (the kernel's contract), never "": on a STRING column "" is
+				// also how a '' would be spelled, and Delta engines do not agree on what it means (see
+				// DeltaEmptyPartitionValueCheck, which keeps '' from getting here).
 				if (!struct_children[1].IsNull()) {
 					file_partition_info.partition_value = StringValue::Get(struct_children[1]);
 					auto column = FindWrittenColumn(global_state, file_partition_info.partition_column);
 					if (!column) {
 						throw InternalException("Partition column %s not found in table %s",
 						                        file_partition_info.partition_column, global_state.table_name);
+					}
+					if (file_partition_info.partition_value->empty()) {
+						throw InternalException("Delta partition column '%s': an empty partition value reached the "
+						                        "log writer",
+						                        column->name.GetIdentifierName());
 					}
 					if (column->type.id() == LogicalTypeId::TIMESTAMP_TZ) {
 						file_partition_info.partition_value = DeltaTimestampPartitionValue(
@@ -773,6 +778,51 @@ ScalarFunction GetStringWidthCheckFunction() {
 	return function;
 }
 
+struct DeltaEmptyPartitionValueCheckData : public FunctionData {
+	explicit DeltaEmptyPartitionValueCheckData(string column_name_p) : column_name(std::move(column_name_p)) {
+	}
+
+	string column_name;
+
+	unique_ptr<FunctionData> Copy() const override {
+		return make_uniq<DeltaEmptyPartitionValueCheckData>(column_name);
+	}
+
+	bool Equals(const FunctionData &other_p) const override {
+		return column_name == other_p.Cast<DeltaEmptyPartitionValueCheckData>().column_name;
+	}
+};
+
+//! Refuse rather than convert. PROTOCOL.md (Partition Value Serialization) reads an empty partition value as null,
+//! and Spark's and the kernel's writers store '' as null. Writing null would turn the user's '' into NULL now; writing
+//! "" would let it turn into NULL later, in readers that apply the protocol and in Spark's rewrites of the file.
+//! Checked on the rows, below the copy, so the copy fails too and removes the local files it wrote.
+void DeltaEmptyPartitionValueCheck(DataChunk &args, ExpressionState &state, Vector &result) {
+	auto &info = state.expr.Cast<BoundFunctionExpression>().BindInfo()->Cast<DeltaEmptyPartitionValueCheckData>();
+
+	UnifiedVectorFormat input;
+	args.data[0].ToUnifiedFormat(input);
+	auto strings = UnifiedVectorFormat::GetData<string_t>(input);
+	for (idx_t i = 0; i < args.size(); i++) {
+		auto idx = input.sel->get_index(i);
+		if (input.validity.RowIsValid(idx) && strings[idx].Empty()) {
+			throw InvalidInputException("Delta partition column '%s' cannot hold the empty string: Delta reads an "
+			                            "empty partition value as NULL. Write NULL instead (NULLIF(<value>, '') does "
+			                            "that) or another value",
+			                            info.column_name);
+		}
+	}
+	result.Reference(args.data[0]);
+}
+
+//! Not registered in the catalog, for the same reason as GetStringWidthCheckFunction
+ScalarFunction GetEmptyPartitionValueCheckFunction() {
+	ScalarFunction function("delta_check_empty_partition_value", {LogicalType::VARCHAR}, LogicalType::VARCHAR,
+	                        DeltaEmptyPartitionValueCheck);
+	function.SetFallible();
+	return function;
+}
+
 //! `part-` and 16 hex digits of a hash over the partition values, so each partition keeps one directory across writes,
 //! as a hive directory would, without the column's physical name in it. ToSQLString keeps NULL and the string 'NULL'
 //! apart.
@@ -799,9 +849,16 @@ static ScalarFunction GetPartitionDirectoryFunction(const vector<LogicalType> &p
 static PhysicalOperator &PlanInsertProjection(ClientContext &context, PhysicalPlanGenerator &planner,
                                               PhysicalOperator &child, const ColumnList &columns,
                                               const vector<DeltaStringWidthBound> &width_bounds,
+                                              const vector<idx_t> &partition_columns,
                                               const vector<LogicalType> &written_types) {
 	auto types = child.GetTypes();
-	if (width_bounds.empty() && types == written_types) {
+	vector<idx_t> string_partition_columns;
+	for (auto index : partition_columns) {
+		if (columns.GetColumn(PhysicalIndex(index)).Type().id() == LogicalTypeId::VARCHAR) {
+			string_partition_columns.push_back(index);
+		}
+	}
+	if (width_bounds.empty() && string_partition_columns.empty() && types == written_types) {
 		return child;
 	}
 
@@ -835,6 +892,15 @@ static PhysicalOperator &PlanInsertProjection(ClientContext &context, PhysicalPl
 		    BoundScalarFunction(GetStringWidthCheckFunction()), std::move(check_children),
 		    make_uniq<DeltaStringWidthCheckData>(column.Name().GetIdentifierName(), width_bound.declared_type,
 		                                         width_bound.max_length.GetIndex()));
+	}
+
+	for (auto index : string_partition_columns) {
+		vector<unique_ptr<Expression>> check_children;
+		check_children.push_back(std::move(expressions[index]));
+		expressions[index] = make_uniq<BoundFunctionExpression>(
+		    BoundScalarFunction(GetEmptyPartitionValueCheckFunction()), std::move(check_children),
+		    make_uniq<DeltaEmptyPartitionValueCheckData>(
+		        columns.GetColumn(PhysicalIndex(index)).Name().GetIdentifierName()));
 	}
 
 	for (idx_t i = 0; i < types.size(); i++) {
@@ -1061,8 +1127,8 @@ static PhysicalOperator &PlanDeltaCopy(ClientContext &context, PhysicalPlanGener
 	physical_copy_ref.per_thread_output = false;
 	physical_copy_ref.return_type = CopyFunctionReturnType::WRITTEN_FILE_STATISTICS;
 	physical_copy_ref.write_partition_columns = target.write_partition_columns;
-	physical_copy_ref.children.push_back(
-	    PlanInsertProjection(context, planner, child, columns, target.width_bounds, types_to_write));
+	physical_copy_ref.children.push_back(PlanInsertProjection(context, planner, child, columns, target.width_bounds,
+	                                                          target.partition_columns, types_to_write));
 	physical_copy_ref.names = StringsToIdentifiers(names_to_write);
 	physical_copy_ref.expected_types = types_to_write;
 	physical_copy_ref.hive_file_pattern = !physical_copy_ref.partition_path_expression;

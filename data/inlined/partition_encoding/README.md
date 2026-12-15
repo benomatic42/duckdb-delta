@@ -1,12 +1,14 @@
 # partition_encoding
 
-Hand-written Delta logs for partition-value encoding tests. No data files: the tables start empty,
-so every commit and every parquet file the tests inspect is one the test just wrote, which is what
-makes assertions about our own output meaningful.
+Delta logs for partition-value encoding tests. The write fixtures are hand-written and have no data
+files: the tables start empty, so every commit and every parquet file the tests inspect is one the
+test just wrote, which is what makes assertions about our own output meaningful. The read fixture
+`empty_string_partition` holds a table as an earlier writer left it.
 
 | Fixture | Shape | Used by |
 |---|---|---|
 | `string_partition` | `(id INT, code STRING, p STRING)` partitioned by `p`, empty | `write_null_string_partition.test`, `write_partition_value_uri_encoding.test` |
+| `empty_string_partition` | `(id INT, p STRING)` partitioned by `p`; rows `''`, `'normal'`, NULL with `partitionValues` `""`, `"normal"`, `null`, written by duckdb-delta before it refused `''` | `write_empty_string_partition.test` |
 
 The partition column's type is the point. On a STRING column the empty string is a legitimate
 value, so it cannot also stand for null without collapsing the two; on an integer column it can,

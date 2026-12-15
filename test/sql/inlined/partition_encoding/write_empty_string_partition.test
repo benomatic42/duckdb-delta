@@ -1,0 +1,268 @@
+# name: test/sql/inlined/partition_encoding/write_empty_string_partition.test
+# description: an empty string is refused as a partition value, NULL is written as null, and a "" already in a log reads as ''
+# group: [partition_encoding]
+
+require parquet
+
+require delta
+
+require json
+
+# Why '' is refused rather than written as "" or as null: README.md, "Empty-string partition values".
+# A NULL must still be written as a null map value, never as "" (write_null_string_partition.test).
+
+foreach mode none name id
+
+statement ok
+ATTACH '{TEMP_DIR}/empty_{mode}' AS t (TYPE delta);
+
+statement ok
+CREATE TABLE t.t (id INTEGER, p VARCHAR) PARTITIONED BY (p) WITH ('delta.columnMapping.mode' = '{mode}');
+
+statement error
+INSERT INTO t.t VALUES (1, '');
+----
+Delta partition column 'p' cannot hold the empty string: Delta reads an empty partition value as NULL. Write NULL instead (NULLIF(<value>, '') does that) or another value
+
+# One '' refuses the whole statement, the rows of the other partitions included
+statement error
+INSERT INTO t.t VALUES (1, 'normal'), (2, ''), (3, NULL);
+----
+cannot hold the empty string
+
+query I
+SELECT count(*) FROM t.t;
+----
+0
+
+# Refused on the rows, before the copy writes them: no commit, and no data file left behind
+query I
+SELECT count(*) FROM glob('{TEMP_DIR}/empty_{mode}/**');
+----
+1
+
+# What the error suggests: NULLIF writes NULL, and NULL is written as a JSON null
+statement ok
+INSERT INTO t.t SELECT id, NULLIF(p, '') FROM (VALUES (1, 'normal'), (2, ''), (3, NULL)) v(id, p);
+
+query IT
+SELECT id, p FROM t.t ORDER BY id;
+----
+1	normal
+2	NULL
+3	NULL
+
+# The only key in each partitionValues map is p's (physical) name, so its value is the map's only entry.
+# json_extract keeps a JSON null apart from an absent key, which json_extract_string folds together.
+query T
+SELECT json_extract(json, '$.add.partitionValues.*')[1]::VARCHAR AS v
+FROM read_ndjson_objects('{TEMP_DIR}/empty_{mode}/_delta_log/00000000000000000001.json')
+WHERE json_exists(json, '$.add') ORDER BY v;
+----
+"normal"
+null
+
+# A space is a value, not an empty string
+statement ok
+INSERT INTO t.t VALUES (4, ' ');
+
+query I
+SELECT id FROM t.t WHERE p = ' ';
+----
+4
+
+# In a transaction, the refusal rolls back the earlier write too, and leaves only the committed files
+query I
+SELECT count(*) FROM glob('{TEMP_DIR}/empty_{mode}/**/*.parquet');
+----
+3
+
+statement ok
+BEGIN;
+
+statement ok
+INSERT INTO t.t VALUES (5, 'later');
+
+statement error
+INSERT INTO t.t VALUES (6, '');
+----
+cannot hold the empty string
+
+statement ok
+ROLLBACK;
+
+query I
+SELECT count(*) FROM glob('{TEMP_DIR}/empty_{mode}/**/*.parquet');
+----
+3
+
+query I
+SELECT count(*) FROM t.t;
+----
+4
+
+statement ok
+DETACH t;
+
+endloop
+
+# -----------------------------------------------------------------------------
+# A '' late in a large write, after the copy has flushed files for other partitions: those files are
+# removed too, for INSERT, CTAS and COPY
+#
+
+statement ok
+SET threads = 1;
+
+statement ok
+SET partitioned_write_max_open_files = 1;
+
+statement ok
+SET partitioned_write_flush_threshold = 100;
+
+statement ok
+ATTACH '{TEMP_DIR}/empty_late' AS late (TYPE delta);
+
+statement ok
+CREATE TABLE late.late (id INTEGER, p VARCHAR) PARTITIONED BY (p);
+
+statement error
+INSERT INTO late.late SELECT i, CASE WHEN i = 100000 THEN '' ELSE (i % 7)::VARCHAR END FROM range(1, 100001) r(i);
+----
+cannot hold the empty string
+
+query I
+SELECT count(*) FROM glob('{TEMP_DIR}/empty_late/**');
+----
+1
+
+statement ok
+ATTACH '{TEMP_DIR}/empty_late_ctas' AS late_ctas (TYPE delta);
+
+statement error
+CREATE TABLE late_ctas.late_ctas PARTITIONED BY (p) AS
+SELECT i AS id, CASE WHEN i = 100000 THEN '' ELSE (i % 7)::VARCHAR END AS p FROM range(1, 100001) r(i);
+----
+cannot hold the empty string
+
+query I
+SELECT count(*) FROM glob('{TEMP_DIR}/empty_late_ctas/**');
+----
+0
+
+statement error
+COPY (SELECT i AS id, CASE WHEN i = 100000 THEN '' ELSE (i % 7)::VARCHAR END AS p FROM range(1, 100001) r(i))
+TO '{TEMP_DIR}/empty_late_copied' (FORMAT delta, PARTITION_BY (p));
+----
+cannot hold the empty string
+
+query I
+SELECT count(*) FROM glob('{TEMP_DIR}/empty_late_copied/**');
+----
+0
+
+# The same write without the '' flushes many files, so the counts above are not vacuous
+statement ok
+INSERT INTO late.late SELECT i, (i % 7)::VARCHAR FROM range(1, 100000) r(i);
+
+query I
+SELECT count(*) > 7 FROM glob('{TEMP_DIR}/empty_late/**/*.parquet');
+----
+true
+
+statement ok
+RESET threads;
+
+statement ok
+RESET partitioned_write_max_open_files;
+
+statement ok
+RESET partitioned_write_flush_threshold;
+
+# -----------------------------------------------------------------------------
+# CTAS and COPY refuse it too, and leave nothing behind
+#
+
+statement ok
+ATTACH '{TEMP_DIR}/empty_ctas' AS ctas (TYPE delta);
+
+statement error
+CREATE TABLE ctas.ctas PARTITIONED BY (p) AS SELECT 1 AS id, '' AS p;
+----
+cannot hold the empty string
+
+query I
+SELECT count(*) FROM glob('{TEMP_DIR}/empty_ctas/**');
+----
+0
+
+statement error
+COPY (SELECT 1 AS id, '' AS p) TO '{TEMP_DIR}/empty_copied' (FORMAT delta, PARTITION_BY (p));
+----
+cannot hold the empty string
+
+query I
+SELECT count(*) FROM glob('{TEMP_DIR}/empty_copied/**');
+----
+0
+
+# Another partition column's value does not matter: the refusal is per column
+statement ok
+ATTACH '{TEMP_DIR}/empty_two' AS two (TYPE delta);
+
+statement ok
+CREATE TABLE two.two (id INTEGER, p VARCHAR, q VARCHAR) PARTITIONED BY (p, q);
+
+statement error
+INSERT INTO two.two VALUES (1, 'a', '');
+----
+Delta partition column 'q' cannot hold the empty string
+
+# -----------------------------------------------------------------------------
+# A "" already in a log, as earlier duckdb-delta versions and delta-rs write it, still reads as ''
+#
+# The fixture is such a table: ids 1, 2, 3 with p = '', 'normal', NULL, partitionValues "", "normal", null.
+#
+
+statement ok
+FROM copy_dir('data/inlined/partition_encoding/empty_string_partition', '{TEMP_DIR}/legacy');
+
+statement ok
+ATTACH '{TEMP_DIR}/legacy' AS legacy (TYPE delta);
+
+query IT
+SELECT id, p FROM legacy ORDER BY id;
+----
+1	(empty)
+2	normal
+3	NULL
+
+query I
+SELECT id FROM legacy WHERE p = '';
+----
+1
+
+query I
+SELECT id FROM legacy WHERE p IS NULL;
+----
+3
+
+# Appending to it follows the same rule
+statement error
+INSERT INTO legacy VALUES (4, '');
+----
+cannot hold the empty string
+
+statement ok
+INSERT INTO legacy VALUES (4, NULL), (5, 'x');
+
+query I
+SELECT id FROM legacy WHERE p IS NULL ORDER BY id;
+----
+3
+4
+
+query I
+SELECT id FROM legacy WHERE p = 'x';
+----
+5

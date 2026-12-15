@@ -117,6 +117,24 @@ regular parquet scanning logic:
 - reading Delta intervals (see [Intervals](#intervals)); writing them is not supported yet
 - Cloud storage (AWS, Azure, GCP) support with secrets
 
+## Empty-string partition values
+
+An empty string cannot be written to a partition column: `INSERT`, `CREATE TABLE AS` and `COPY ... (FORMAT delta)`
+refuse it and commit nothing.
+
+```sql
+CREATE TABLE t.t (id INTEGER, p VARCHAR) PARTITIONED BY (p);
+INSERT INTO t.t VALUES (1, '');                                           -- error
+INSERT INTO t.t SELECT id, NULLIF(p, '') FROM (VALUES (1, '')) v(id, p);  -- writes NULL
+```
+
+The Delta protocol reads an empty partition value as `NULL` ("An empty string for any type translates to a `null`
+partition value"), and Spark and delta-kernel-rs write `''` as `NULL`. Writing `''` as `NULL` would change the value
+without a word. Writing it as `""` does not last: Spark, delta-kernel-rs and delta-rs's DataFusion reader read it back as `''`, but
+delta-rs's PyArrow reader (deprecated in delta-rs 1.7) returns `NULL`, and Spark's `OPTIMIZE`, `DELETE`, `UPDATE` and
+`MERGE` store every `''` in a file they rewrite as `NULL`, and so does delta-rs's `OPTIMIZE`. Write `NULL` or another value instead. Tables that already hold `""` (from delta-rs, or
+from earlier versions of this extension) still read it as `''`.
+
 ## Intervals
 
 Spark has two interval types, `interval year to month` (a number of months) and `interval day to

@@ -138,6 +138,12 @@ INSERT INTO p VALUES (4, 'xyz', 'toolong');
 ----
 is declared as varchar(5)
 
+# The empty-string partition check sits on top of the width check
+statement error
+INSERT INTO p VALUES (5, '', 'ok');
+----
+Delta partition column 'p' cannot hold the empty string
+
 query I
 SELECT count(*) FROM p;
 ----
