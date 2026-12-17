@@ -5,7 +5,7 @@
 require delta
 
 query I
-SELECT loaded AND extension_version = '__SHA__' FROM duckdb_extensions() WHERE extension_name = 'delta';
+SELECT loaded AND extension_version = '0a2a2771ff' FROM duckdb_extensions() WHERE extension_name = 'delta';
 ----
 true
 
