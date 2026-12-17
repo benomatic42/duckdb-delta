@@ -1,0 +1,15 @@
+# name: test/sql/zz/which_delta.test
+# description: probe (not for merge): the CI tests load the delta built here, with its newer functions
+# group: [zz]
+
+require delta
+
+query I
+SELECT loaded AND extension_version = '__SHA__' FROM duckdb_extensions() WHERE extension_name = 'delta';
+----
+true
+
+query I
+SELECT count(*) FROM duckdb_functions() WHERE function_name IN ('write_blob', 'copy_dir');
+----
+2
