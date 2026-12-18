@@ -170,7 +170,9 @@ See the [Extension Template](https://github.com/duckdb/extension-template) for g
 
 There are various tests available for the delta extension:
 
-1. Delta Acceptence Test (DAT) based tests in `/test/sql/dat`
+1. Delta Acceptance Tests (DAT) in `/test/sql/dat/generated`, generated from the pinned
+   [DAT](https://github.com/delta-incubator/dat) corpus by `scripts/dat` (see its README). The first test run
+   downloads the corpus (about 10 MB) into `build/dat/`; set `DAT_WORKLOADS_PATH` to use a corpus you already have.
 2. delta-kernel-rs based tests in `/test/sql/delta_kernel_rs`
 3. Generated data based tests in `tests/sql/generated` (generated using [delta-rs](https://delta-io.github.io/delta-rs/), [PySpark](https://spark.apache.org/docs/latest/api/python/index.html), and DuckDB)
 

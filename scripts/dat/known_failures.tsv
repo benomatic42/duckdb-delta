@@ -1,0 +1,50 @@
+# DAT specs that duckdb-delta is known to fail. They still run (except mode skip), and must fail
+# this way, so a fix shows up as a test failure: then remove the line.
+#   error     the spec should succeed, but the query fails with an error containing <expect>
+#   succeeds  an error spec (the table is invalid) that duckdb-delta reads without an error
+#   rows      the rows differ from Spark's: the test asserts that they still do
+#   skip      not run (the harness cannot express it; give the reason)
+# Corpus: scripts/dat/corpus.json. Kernel's own list: delta-kernel-rs acceptance/tests/acceptance_workloads_reader.rs
+# spec id	mode	expect	reason
+checkpoints_checkpoint_only_table/checkpoints_checkpoint_only_table_read_all	succeeds		kernel (also on its expected-failure list): Kernel accepts a checkpoint whose corresponding JSON commit is missing
+checkpoints_checkpoint_only_table/checkpoints_checkpoint_only_table_snapshot	succeeds		kernel (also on its expected-failure list): Kernel accepts a checkpoint whose corresponding JSON commit is missing
+checkpoints_incomplete_multipart/checkpoints_incomplete_multipart_read_all	error	DeltaKernel InvalidCheckpoint	kernel (also on its expected-failure list): Kernel cannot fall back to log replay when a checkpoint hint is unusable
+checkpoints_missing_checkpoint_file/checkpoints_missing_checkpoint_file_read_all	error	DeltaKernel InvalidCheckpoint	kernel (also on its expected-failure list): Kernel cannot fall back to log replay when a checkpoint hint is unusable
+column_mapping_cm_err_003_invalid_mode/column_mapping_cm_err_003_invalid_mode_read_all	succeeds		kernel (also on its expected-failure list): Kernel ignores an invalid delta.columnMapping.mode value
+column_mapping_cm_err_003_invalid_mode/column_mapping_cm_err_003_invalid_mode_snapshot	succeeds		kernel (also on its expected-failure list): Kernel ignores an invalid delta.columnMapping.mode value
+corruption_err_add_and_remove_same_path_dv/corruption_err_add_and_remove_same_path_dv_read_all	rows		kernel (also on its expected-failure list): Spark and Kernel resolve a writer-invalid add/remove commit differently
+corruption_err_duplicate_add_same_version/corruption_err_duplicate_add_same_version_read_all	succeeds		kernel (also on its expected-failure list): Kernel accepts empty lines in JSON commits
+corruption_err_duplicate_add_same_version/corruption_err_duplicate_add_same_version_snapshot	succeeds		kernel (also on its expected-failure list): Kernel accepts empty lines in JSON commits
+corruption_err_missing_version_0/corruption_err_missing_version_0_read_all	succeeds		kernel (also on its expected-failure list): Kernel lets a version checksum mask a missing version-zero JSON commit
+corruption_err_missing_version_0/corruption_err_missing_version_0_snapshot	succeeds		kernel (also on its expected-failure list): Kernel lets a version checksum mask a missing version-zero JSON commit
+corruption_err_schema_empty/corruption_err_schema_empty_snapshot	succeeds		kernel (also on its expected-failure list): A valid version checksum masks a corrupt version-zero JSON commit
+corruption_err_schema_invalid_json/corruption_err_schema_invalid_json_snapshot	succeeds		kernel (also on its expected-failure list): A valid version checksum masks a corrupt version-zero JSON commit
+corruption_invalid_json/corruption_invalid_json_snapshot	succeeds		kernel (also on its expected-failure list): A valid version checksum masks a corrupt version-zero JSON commit
+corruption_only_remove_file/corruption_only_remove_file_read_all	succeeds		kernel (also on its expected-failure list): Kernel accepts empty lines in JSON commits
+corruption_only_remove_file/corruption_only_remove_file_snapshot	succeeds		kernel (also on its expected-failure list): Kernel accepts empty lines in JSON commits
+corruption_truncated_commit/corruption_truncated_commit_read_all	error	Json error: Truncated record	kernel (also on its expected-failure list): Kernel cannot recover a truncated commit from the version checksum
+corruption_truncated_commit_json/corruption_truncated_commit_json_snapshot	succeeds		kernel (also on its expected-failure list): A valid version checksum masks a corrupt version-zero JSON commit
+corruption_wrong_last_checkpoint/corruption_wrong_last_checkpoint_read_all	error	DeltaKernel InvalidCheckpoint	kernel (also on its expected-failure list): Kernel cannot fall back to log replay when a checkpoint hint is unusable
+corruption_wrong_last_checkpoint/corruption_wrong_last_checkpoint_read_id_lt_5	error	DeltaKernel InvalidCheckpoint	kernel (also on its expected-failure list): Kernel cannot fall back to log replay when a checkpoint hint is unusable
+data_skipping_variant_null_stats/data_skipping_variant_null_stats_read_null_v_structv_is_null	error	DeltaKernel MissingColumnError	kernel (also on its expected-failure list): Kernel reports existing struct and Variant columns as unknown for null predicates
+data_skipping_variant_null_stats/data_skipping_variant_null_stats_read_v_structv_is_not_null	error	DeltaKernel MissingColumnError	kernel (also on its expected-failure list): Kernel reports existing struct and Variant columns as unknown for null predicates
+data_skipping_variant_null_stats/data_skipping_variant_null_stats_read_v_structv_is_null	error	DeltaKernel MissingColumnError	kernel (also on its expected-failure list): Kernel reports existing struct and Variant columns as unknown for null predicates
+deletion_vectors_checkpoint_only_read/deletion_vectors_checkpoint_only_read_snapshot	succeeds		kernel (also on its expected-failure list): Kernel accepts a checkpoint whose corresponding JSON commit is missing
+evolvability_fc_empty_json_line/evolvability_fc_empty_json_line_read_all	succeeds		kernel (also on its expected-failure list): Kernel accepts empty lines in JSON commits
+evolvability_fc_empty_json_line/evolvability_fc_empty_json_line_snapshot	succeeds		kernel (also on its expected-failure list): Kernel accepts empty lines in JSON commits
+log_replay_log_err_missing_metadata/log_replay_log_err_missing_metadata_read_all	succeeds		kernel (also on its expected-failure list): Kernel lets a version checksum mask required actions missing from version 0
+log_replay_log_err_missing_metadata/log_replay_log_err_missing_metadata_snapshot	succeeds		kernel (also on its expected-failure list): Kernel lets a version checksum mask required actions missing from version 0
+log_replay_log_err_missing_protocol/log_replay_log_err_missing_protocol_read_all	succeeds		kernel (also on its expected-failure list): Kernel lets a version checksum mask required actions missing from version 0
+log_replay_log_err_missing_protocol/log_replay_log_err_missing_protocol_snapshot	succeeds		kernel (also on its expected-failure list): Kernel lets a version checksum mask required actions missing from version 0
+protocol_versions_empty_reader_features/protocol_versions_empty_reader_features_snapshot	succeeds		kernel (also on its expected-failure list): Kernel lets a version checksum mask protocol/metadata feature mismatches
+protocol_versions_err_001_protocol_too_high/protocol_versions_err_001_protocol_too_high_snapshot	succeeds		kernel (also on its expected-failure list): Kernel lets a version checksum mask unsupported protocol versions in the JSON log
+protocol_versions_err_002_unsupported_feature/protocol_versions_err_002_unsupported_feature_snapshot	succeeds		kernel (also on its expected-failure list): Kernel lets a version checksum mask unsupported reader features in the JSON log
+protocol_versions_features_case_sensitivity/protocol_versions_features_case_sensitivity_snapshot	succeeds		kernel (also on its expected-failure list): Kernel lets a version checksum mask unsupported reader features in the JSON log
+protocol_versions_reader_feature_not_in_writer/protocol_versions_reader_feature_not_in_writer_snapshot	succeeds		kernel (also on its expected-failure list): Kernel lets a version checksum mask protocol/metadata feature mismatches
+protocol_versions_reader_v3_writer_lt_7/protocol_versions_reader_v3_writer_lt_7_snapshot	succeeds		kernel (also on its expected-failure list): Kernel lets a version checksum mask invalid protocol versions in the JSON log
+protocol_versions_reader_v4_error/protocol_versions_reader_v4_error_snapshot	succeeds		kernel (also on its expected-failure list): Kernel lets a version checksum mask invalid protocol versions in the JSON log
+protocol_versions_unknown_reader_feature/protocol_versions_unknown_reader_feature_snapshot	succeeds		kernel (also on its expected-failure list): Kernel lets a version checksum mask unsupported reader features in the JSON log
+protocol_versions_unknown_writer_feature_ok/protocol_versions_unknown_writer_feature_ok_snapshot	succeeds		kernel (also on its expected-failure list): Kernel lets a version checksum mask protocol/metadata feature mismatches
+time_travel_deleted_version/time_travel_deleted_version_snapshot	succeeds		kernel (also on its expected-failure list): Kernel lets a version checksum mask a missing version-zero JSON commit
+time_travel_deleted_version_retention_error/time_travel_deleted_version_retention_error_snapshot	succeeds		kernel (also on its expected-failure list): Kernel lets a version checksum mask a missing version-zero JSON commit
+write_partitioning_empty_string_partition_value/write_partitioning_empty_string_partition_value_write	rows		by design, duckdb-delta keeps '' apart from NULL in a partition column (it writes "" and reads it back as ''; see test/sql/inlined/partition_encoding/write_null_string_partition.test), where Spark writes null

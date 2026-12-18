@@ -40,6 +40,28 @@ include extension-ci-tools/makefiles/duckdb_extension.Makefile
 # Include the Makefile from the benchmark directory
 include benchmark/benchmark.Makefile
 
+# Delta Acceptance Tests from the pinned workload corpus (scripts/dat/corpus.json). `test_release` and
+# `test_debug` fetch the corpus once into build/dat/<version>/ (checksum-verified) and regenerate
+# test/sql/dat/generated/ before they run; `make dat_tests` does only that. A DAT_WORKLOADS_PATH set by the
+# caller names a corpus to use instead, and nothing is fetched. SKIP_TESTS=1 skips it all, as it skips the tests.
+# (Below the include, so that the extension Makefile's `all` stays the default goal.)
+ifeq ($(DAT_WORKLOADS_PATH),)
+DAT_WORKLOADS_PATH := $(PROJ_DIR)build/dat/$(shell python3 -c "import json;print(json.load(open('$(PROJ_DIR)scripts/dat/corpus.json'))['version'])")
+DAT_FETCH := 1
+endif
+test_release test_debug: export DAT_WORKLOADS_PATH := $(DAT_WORKLOADS_PATH)
+ifneq ($(SKIP_TESTS),1)
+test_release test_debug: dat_tests
+endif
+
+.PHONY: dat_tests
+dat_tests:
+ifeq ($(DAT_FETCH),1)
+	python3 scripts/dat/dat_tests.py fetch --dest build/dat
+endif
+	python3 -m unittest discover -s scripts/dat -q
+	python3 scripts/dat/dat_tests.py generate --corpus $(DAT_WORKLOADS_PATH) --out test/sql/dat/generated
+
 ifneq ($(CI_EXTENSION_ARTIFACT_DIR),)
 # Artifact tests restore binaries, so fetch the kernel fixtures without rebuilding Rust.
 test_release: prepare_ci_test_data
